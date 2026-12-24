@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Grocery Tracker",
+    "slug": "grocery-tracker",
+    "scheme": "grocerytracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "usesAppleSignIn": true,
+      "bundleIdentifier": "com.grocerytracker.app",
+      "buildNumber": "1"
+    },
+    "android": {
+      "package": "com.grocerytracker.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#F4F7F1"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-apple-authentication",
+      "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "expiry-reminders",
+          "enableBackgroundRemoteNotifications": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "4095b9d6-508f-4ad0-8cea-7f497d7d82c5"
+      }
+    },
+    "owner": "pvybhav"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.expo/
+apps/mobile/expo-env.d.ts
+.DS_Store
+.env
+.env.*
+!.env.example
+coverage/
+*.db
+*.db-shm
+*.db-wal
