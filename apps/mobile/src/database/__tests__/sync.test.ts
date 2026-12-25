@@ -10,6 +10,7 @@ import type {
 import { initializeDatabase } from '../initialize';
 import { createInventoryRepository } from '../inventory';
 import { createSyncRepository } from '../sync';
+import { withDatabaseTransaction } from '../transaction';
 import type { SqliteDatabase } from '../types';
 
 function createTestDatabase(): {
@@ -70,6 +71,36 @@ const household: HouseholdMembership = {
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
+test('serializes concurrent transactions on the same database connection', async () => {
+  const database = createTestDatabase();
+  try {
+    let markFirstStarted = () => {};
+    let releaseFirst: () => void = () => {};
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const first = withDatabaseTransaction(database.adapter, async () => {
+      markFirstStarted();
+      await firstGate;
+      return 'first';
+    });
+
+    await firstStarted;
+    const second = withDatabaseTransaction(
+      database.adapter,
+      async () => 'second',
+    );
+    releaseFirst();
+
+    assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
+  } finally {
+    database.close();
+  }
+});
+
 test('outbox atomically captures local writes and applies remote sync without echoing', async () => {
   const database = createTestDatabase();
   try {
@@ -88,6 +119,7 @@ test('outbox atomically captures local writes and applies remote sync without ec
     });
 
     const pending = await sync.listPendingOutbox(household.id, 100);
+    assert.equal(await sync.countPendingOutbox(household.id), 3);
     assert.deepEqual(pending.map(({ entityType }) => entityType).sort(), [
       'grocery_item',
       'inventory_batch',
@@ -122,6 +154,7 @@ test('outbox atomically captures local writes and applies remote sync without ec
     };
     await sync.applyResponse(household.id, deviceId, initialResponse);
     assert.deepEqual(await sync.listPendingOutbox(household.id, 100), []);
+    assert.equal(await sync.countPendingOutbox(household.id), 0);
 
     await inventory.addStock({
       householdId: household.id,

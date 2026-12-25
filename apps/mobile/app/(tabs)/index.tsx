@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Card } from '../../src/components/Card';
 import { Screen } from '../../src/components/Screen';
 import { SectionHeading } from '../../src/components/SectionHeading';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { provisionLocalHousehold } from '../../src/database/inventory';
 import {
   getDashboardInsights,
   getExpenseReport,
@@ -30,44 +30,47 @@ export default function DashboardScreen() {
   const [report, setReport] = useState<ExpenseReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedDashboard = useRef(false);
 
-  useEffect(() => {
-    let active = true;
-    async function loadDashboard() {
-      if (!user || !household) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      setError(null);
-      try {
-        await provisionLocalHousehold(user, household);
-        const range = currentMonthRange(new Date());
-        const [currentInsights, currentReport] = await Promise.all([
-          getDashboardInsights(household.id),
-          getExpenseReport(household.id, range.from, range.to),
-        ]);
-        if (active) {
-          setInsights(currentInsights);
-          setReport(currentReport);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      async function loadDashboard() {
+        if (!user || !household) {
+          setLoading(false);
+          return;
         }
-      } catch (loadError) {
-        if (active) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'Unable to load your grocery overview.',
-          );
+        if (!hasLoadedDashboard.current) setLoading(true);
+        setError(null);
+        try {
+          const range = currentMonthRange(new Date());
+          const [currentInsights, currentReport] = await Promise.all([
+            getDashboardInsights(household.id),
+            getExpenseReport(household.id, range.from, range.to),
+          ]);
+          if (active) {
+            setInsights(currentInsights);
+            setReport(currentReport);
+            hasLoadedDashboard.current = true;
+          }
+        } catch (loadError) {
+          if (active) {
+            setError(
+              loadError instanceof Error
+                ? loadError.message
+                : 'Unable to load your grocery overview.',
+            );
+          }
+        } finally {
+          if (active) setLoading(false);
         }
-      } finally {
-        if (active) setLoading(false);
       }
-    }
-    void loadDashboard();
-    return () => {
-      active = false;
-    };
-  }, [household, user]);
+      void loadDashboard();
+      return () => {
+        active = false;
+      };
+    }, [household, user]),
+  );
 
   return (
     <Screen>
@@ -83,10 +86,10 @@ export default function DashboardScreen() {
         </Text>
       ) : null}
       {loading ? (
-        <ActivityIndicator className="mt-8" color="#5b8c46" />
+        <ActivityIndicator className="mt-8" color="#207a64" />
       ) : insights ? (
         <>
-          <Card className="mt-6 bg-brand-500">
+          <Card className="mt-6 bg-brand-700">
             <Text className="text-sm font-medium text-white/80">
               PANTRY SNAPSHOT
             </Text>
@@ -111,6 +114,14 @@ export default function DashboardScreen() {
                   {insights.expiringSoonItems.length}
                 </Text>
               </View>
+            </View>
+            <View className="mt-3 flex-row items-center justify-between rounded-2xl bg-white/15 p-4">
+              <Text className="text-xs font-medium text-white/80">
+                SPENDING THIS MONTH
+              </Text>
+              <Text className="text-xl font-bold tabular-nums text-white">
+                {formatAmount(report?.total ?? insights.currentMonthSpend)}
+              </Text>
             </View>
           </Card>
 
@@ -175,14 +186,14 @@ export default function DashboardScreen() {
             className="mt-8"
             eyebrow="THIS MONTH"
             title="Expense report"
-            subtitle="Completed list items with a unit price are included."
+            subtitle="Purchases marked complete in Shopping with a unit price are included."
           />
           <Card className="mt-4">
             <Text className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              Recorded grocery spend
+              Purchased this month
             </Text>
             <Text className="mt-1 text-3xl font-bold text-slate-900 dark:text-white">
-              {formatAmount(insights.currentMonthSpend)}
+              {formatAmount(report?.total ?? insights.currentMonthSpend)}
             </Text>
             {report?.byCategory.length ? (
               <View className="mt-4 border-t border-slate-100 pt-2 dark:border-slate-800">
@@ -202,8 +213,8 @@ export default function DashboardScreen() {
               </View>
             ) : (
               <Text className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                Add an item price and check it off in Shopping to build your
-                report.
+                Add a unit price in Shopping, then mark the item purchased.
+                Using pantry stock does not add another expense.
               </Text>
             )}
           </Card>

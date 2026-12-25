@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { useAuth } from '../auth/AuthProvider';
-import { provisionLocalHousehold } from '../database/inventory';
 import {
   cancelAllExpiryNotifications,
   synchronizeExpiryNotifications,
@@ -20,7 +19,6 @@ export function NotificationLifecycle() {
           return;
         }
         for (const household of households) {
-          await provisionLocalHousehold(user, household);
           await synchronizeExpiryNotifications(household.id);
           await synchronizeRecurringNotifications(household.id);
         }

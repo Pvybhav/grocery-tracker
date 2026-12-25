@@ -1,5 +1,6 @@
 import { withDatabaseTransaction } from '../database/transaction';
 import type { SqliteDatabase } from '../database/types';
+import { notifyLocalDataChanged } from '../sync/local-change-events';
 
 export interface ItemReminderSetting {
   groceryItemId: string;
@@ -191,6 +192,7 @@ export async function saveReminderSetting(
     leadTimeDays,
     recurringIntervalDays,
   );
+  notifyLocalDataChanged();
 }
 
 export async function listExpirySchedules(

@@ -443,6 +443,71 @@ export const migrations: readonly Migration[] = [
         WHERE server_conflict_id IS NOT NULL;
     `,
   },
+  {
+    version: 7,
+    sql: `
+      ALTER TABLE shopping_list_items
+        ADD COLUMN base_unit TEXT NOT NULL DEFAULT 'pcs';
+      UPDATE shopping_list_items
+      SET base_unit = COALESCE(
+        (SELECT base_unit FROM grocery_items WHERE id = shopping_list_items.grocery_item_id),
+        'pcs'
+      );
+      ALTER TABLE shopping_list_items
+        ADD COLUMN stock_added INTEGER NOT NULL DEFAULT 0
+        CHECK (stock_added IN (0, 1));
+
+      DROP TRIGGER outbox_shopping_list_items_insert;
+      DROP TRIGGER outbox_shopping_list_items_update;
+
+      CREATE TRIGGER outbox_shopping_list_items_insert AFTER INSERT ON shopping_list_items
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'shopping_list_item', NEW.id, 'upsert',
+          json_object('id', NEW.id, 'household_id', (SELECT household_id FROM shopping_lists WHERE id = NEW.shopping_list_id),
+            'shopping_list_id', NEW.shopping_list_id, 'grocery_item_id', NEW.grocery_item_id,
+            'name', NEW.name, 'quantity', NEW.quantity, 'base_unit', NEW.base_unit,
+            'checked', NEW.checked, 'stock_added', NEW.stock_added,
+            'unit_price', NEW.unit_price, 'checked_at', NEW.checked_at, 'created_at', NEW.created_at),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'shopping_list_item' AND entity_id = NEW.id), 0)
+        );
+      END;
+      CREATE TRIGGER outbox_shopping_list_items_update AFTER UPDATE ON shopping_list_items
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'shopping_list_item', NEW.id, 'upsert',
+          json_object('id', NEW.id, 'household_id', (SELECT household_id FROM shopping_lists WHERE id = NEW.shopping_list_id),
+            'shopping_list_id', NEW.shopping_list_id, 'grocery_item_id', NEW.grocery_item_id,
+            'name', NEW.name, 'quantity', NEW.quantity, 'base_unit', NEW.base_unit,
+            'checked', NEW.checked, 'stock_added', NEW.stock_added,
+            'unit_price', NEW.unit_price, 'checked_at', NEW.checked_at, 'created_at', NEW.created_at),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'shopping_list_item' AND entity_id = NEW.id), 0)
+        );
+      END;
+    `,
+  },
+  {
+    version: 8,
+    sql: `
+      CREATE TRIGGER outbox_stock_transactions_delete AFTER DELETE ON stock_transactions
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'stock_transaction', OLD.id, 'delete',
+          json_object('id', OLD.id, 'household_id', OLD.household_id),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'stock_transaction' AND entity_id = OLD.id), 0)
+        );
+      END;
+    `,
+  },
 ];
 
 export const latestSchemaVersion = migrations.at(-1)?.version ?? 0;

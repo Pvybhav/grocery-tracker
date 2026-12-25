@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PropsWithChildren,
 } from 'react';
@@ -15,9 +16,42 @@ import type {
   HouseholdMembership,
   User,
 } from '@grocery/shared';
+import { HouseholdRole } from '@grocery/shared';
 import { axiosClient } from '../api/axios-client';
+import { createId } from '../database/ids';
+import { provisionLocalHousehold } from '../database/inventory';
 
 const tokenStorageKey = 'grocery-tracker-access-token';
+const offlineUserIdKey = 'grocery-tracker-offline-user-id';
+const offlineModeKey = 'grocery-tracker-offline-mode';
+
+async function createOfflineWorkspace(): Promise<{
+  user: User;
+  household: HouseholdMembership;
+}> {
+  const now = new Date().toISOString();
+  const savedUserId = await SecureStore.getItemAsync(offlineUserIdKey);
+  const userId = savedUserId ?? createId();
+  if (!savedUserId) {
+    await SecureStore.setItemAsync(offlineUserIdKey, userId);
+  }
+  const user: User = {
+    id: userId,
+    email: `${userId}@offline.local`,
+    displayName: 'Local Pantry',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const household: HouseholdMembership = {
+    id: `local-household-${userId}`,
+    name: 'My Pantry',
+    ownerId: userId,
+    role: HouseholdRole.Owner,
+    createdAt: now,
+  };
+  await provisionLocalHousehold(user, household);
+  return { user, household };
+}
 
 interface AuthContextValue {
   user: User | null;
@@ -25,7 +59,9 @@ interface AuthContextValue {
   households: HouseholdMembership[];
   isLoading: boolean;
   householdsLoaded: boolean;
+  isOfflineMode: boolean;
   error: string | null;
+  continueOffline(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   signUp(email: string, displayName: string, password: string): Promise<void>;
   signInWithProvider(
@@ -64,7 +100,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [households, setHouseholds] = useState<HouseholdMembership[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [householdsLoaded, setHouseholdsLoaded] = useState(false);
+  const [isOfflineMode, setIsOfflineMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const authOperationId = useRef(0);
 
   const request = useCallback(
     async <T,>(
@@ -93,15 +131,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
       return;
     }
     const result = await request<HouseholdMembership[]>('get', '/households');
+    if (user) {
+      for (const household of result) {
+        await provisionLocalHousehold(user, household);
+      }
+    }
     setHouseholds(result);
     setHouseholdsLoaded(true);
-  }, [request, token]);
+  }, [request, token, user]);
 
   const completeSignIn = useCallback(
-    async (session: AuthSession) => {
+    async (session: AuthSession, operationId: number) => {
       await SecureStore.setItemAsync(tokenStorageKey, session.accessToken);
+      if (authOperationId.current !== operationId) return;
       setToken(session.accessToken);
       setUser(session.user);
+      setIsOfflineMode(false);
       setHouseholds([]);
       setHouseholdsLoaded(false);
       setError(null);
@@ -111,6 +156,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
         undefined,
         session.accessToken,
       );
+      if (authOperationId.current !== operationId) return;
+      for (const household of result) {
+        await provisionLocalHousehold(session.user, household);
+      }
+      if (authOperationId.current !== operationId) return;
       setHouseholds(result);
       setHouseholdsLoaded(true);
     },
@@ -119,14 +169,25 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
+    const operationId = authOperationId.current;
     async function restoreSession() {
       try {
+        const savedOfflineMode = await SecureStore.getItemAsync(offlineModeKey);
+        if (savedOfflineMode === 'true') {
+          const { user: localUser, household } = await createOfflineWorkspace();
+          if (!active || authOperationId.current !== operationId) return;
+          setUser(localUser);
+          setHouseholds([household]);
+          setHouseholdsLoaded(true);
+          setIsOfflineMode(true);
+          return;
+        }
         const savedToken = await SecureStore.getItemAsync(tokenStorageKey);
         if (!savedToken) return;
         const profile = await axiosClient.get<{ data: User }>('/auth/me', {
           headers: { Authorization: `Bearer ${savedToken}` },
         });
-        if (!active) return;
+        if (!active || authOperationId.current !== operationId) return;
         setToken(savedToken);
         setUser(profile.data.data);
         const memberships = await axiosClient.get<{
@@ -134,11 +195,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }>('/households', {
           headers: { Authorization: `Bearer ${savedToken}` },
         });
-        if (!active) return;
+        if (!active || authOperationId.current !== operationId) return;
+        for (const household of memberships.data.data) {
+          await provisionLocalHousehold(profile.data.data, household);
+        }
+        if (!active || authOperationId.current !== operationId) return;
         setHouseholds(memberships.data.data);
         setHouseholdsLoaded(true);
       } catch (restoreError) {
-        if (!active) return;
+        if (!active || authOperationId.current !== operationId) return;
         if (
           axios.isAxiosError(restoreError) &&
           restoreError.response?.status === 401
@@ -152,7 +217,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
           setError(messageFromError(restoreError));
         }
       } finally {
-        if (active) setIsLoading(false);
+        if (active && authOperationId.current === operationId)
+          setIsLoading(false);
       }
     }
     void restoreSession();
@@ -161,14 +227,36 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
+  const continueOffline = useCallback(async () => {
+    authOperationId.current += 1;
+    setIsLoading(false);
+    setError(null);
+    try {
+      const { user: localUser, household } = await createOfflineWorkspace();
+      await SecureStore.setItemAsync(offlineModeKey, 'true');
+      setToken(null);
+      setUser(localUser);
+      setHouseholds([household]);
+      setHouseholdsLoaded(true);
+      setIsOfflineMode(true);
+    } catch (offlineError) {
+      setError(messageFromError(offlineError));
+      throw offlineError;
+    }
+  }, []);
+
   const runAuth = useCallback(
     async (path: string, body: unknown) => {
+      const operationId = ++authOperationId.current;
+      setIsLoading(false);
       setError(null);
       try {
         const session = await request<AuthSession>('post', path, body, null);
-        await completeSignIn(session);
+        await completeSignIn(session, operationId);
       } catch (authError) {
-        setError(messageFromError(authError));
+        if (authOperationId.current === operationId) {
+          setError(messageFromError(authError));
+        }
         throw authError;
       }
     },
@@ -196,6 +284,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   );
 
   const signOut = useCallback(async () => {
+    authOperationId.current += 1;
     let signOutError: unknown;
     try {
       if (token) {
@@ -207,10 +296,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
       signOutError = error;
     } finally {
       await SecureStore.deleteItemAsync(tokenStorageKey);
+      await SecureStore.deleteItemAsync(offlineModeKey);
       setToken(null);
       setUser(null);
       setHouseholds([]);
       setHouseholdsLoaded(true);
+      setIsOfflineMode(false);
     }
     setError(signOutError ? messageFromError(signOutError) : null);
     if (signOutError) throw signOutError;
@@ -275,7 +366,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       households,
       isLoading,
       householdsLoaded,
+      isOfflineMode,
       error,
+      continueOffline,
       signIn,
       signUp,
       signInWithProvider,
@@ -292,7 +385,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       households,
       isLoading,
       householdsLoaded,
+      isOfflineMode,
       error,
+      continueOffline,
       signIn,
       signUp,
       signInWithProvider,

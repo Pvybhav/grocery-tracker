@@ -17,6 +17,10 @@ interface OutboxQueryRow {
   base_revision: number;
 }
 
+interface PendingOutboxCountRow {
+  count: number;
+}
+
 interface SyncCursorQueryRow {
   cursor: string | null;
 }
@@ -143,7 +147,7 @@ async function applyRemoteChange(
           householdId,
         );
         break;
-      case 'shopping_list_item':
+      case 'shopping_list_item': {
         await database.runAsync(
           `DELETE FROM shopping_list_items WHERE id = ? AND shopping_list_id IN (
              SELECT id FROM shopping_lists WHERE household_id = ?
@@ -152,6 +156,7 @@ async function applyRemoteChange(
           householdId,
         );
         break;
+      }
       case 'reminder_setting':
         await database.runAsync(
           'DELETE FROM reminder_settings WHERE id = ? AND household_id = ?',
@@ -241,17 +246,30 @@ async function applyRemoteChange(
         requiredString(payload, 'updated_at'),
       );
       break;
-    case 'shopping_list_item':
+    case 'shopping_list_item': {
+      const baseUnit = nullableString(payload, 'base_unit') ?? 'pcs';
+      const stockAddedValue =
+        payload.stock_added === undefined
+          ? 0
+          : requiredNumber(payload, 'stock_added');
+      if (stockAddedValue !== 0 && stockAddedValue !== 1) {
+        throw new LocalDatabaseError(
+          'Sync payload field stock_added is invalid',
+        );
+      }
       await database.runAsync(
         `INSERT INTO shopping_list_items
-          (id, shopping_list_id, grocery_item_id, name, quantity, checked, unit_price, checked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, shopping_list_id, grocery_item_id, name, quantity, base_unit,
+           checked, stock_added, unit_price, checked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            shopping_list_id = excluded.shopping_list_id,
            grocery_item_id = excluded.grocery_item_id,
            name = excluded.name,
            quantity = excluded.quantity,
+           base_unit = excluded.base_unit,
            checked = excluded.checked,
+           stock_added = excluded.stock_added,
            unit_price = excluded.unit_price,
            checked_at = excluded.checked_at`,
         change.entityId,
@@ -259,12 +277,15 @@ async function applyRemoteChange(
         nullableString(payload, 'grocery_item_id'),
         requiredString(payload, 'name'),
         requiredNumber(payload, 'quantity'),
+        baseUnit,
         requiredNumber(payload, 'checked'),
+        stockAddedValue,
         nullableNumber(payload, 'unit_price'),
         nullableString(payload, 'checked_at'),
         requiredString(payload, 'created_at'),
       );
       break;
+    }
     case 'reminder_setting':
       await database.runAsync(
         `INSERT INTO reminder_settings
@@ -365,6 +386,18 @@ async function getCursorWithDatabase(
     householdId,
   );
   return cursor?.cursor ?? null;
+}
+
+async function countPendingOutboxWithDatabase(
+  database: SqliteDatabase,
+  householdId: string,
+): Promise<number> {
+  const result = await database.getFirstAsync<PendingOutboxCountRow>(
+    `SELECT COUNT(*) AS count FROM outbox
+     WHERE json_extract(payload, '$.household_id') = ?`,
+    householdId,
+  );
+  return result?.count ?? 0;
 }
 
 async function listUnresolvedConflictsWithDatabase(
@@ -639,6 +672,8 @@ export function createSyncRepository(
   return {
     listPendingOutbox: (householdId: string, limit: number) =>
       listPendingOutboxWithDatabase(database, householdId, limit),
+    countPendingOutbox: (householdId: string) =>
+      countPendingOutboxWithDatabase(database, householdId),
     getCursor: (householdId: string) =>
       getCursorWithDatabase(database, householdId),
     listUnresolvedConflicts: (householdId: string) =>
@@ -684,6 +719,10 @@ export async function listPendingOutbox(
   limit = 100,
 ): Promise<SyncMutation[]> {
   return (await getRepository()).listPendingOutbox(householdId, limit);
+}
+
+export async function countPendingOutbox(householdId: string): Promise<number> {
+  return (await getRepository()).countPendingOutbox(householdId);
 }
 
 export async function getSyncCursor(

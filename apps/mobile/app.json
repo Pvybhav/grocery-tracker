@@ -3,6 +3,7 @@
     "name": "Grocery Tracker",
     "slug": "grocery-tracker",
     "scheme": "grocerytracker",
+    "icon": "./assets/icon.png",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -11,13 +12,16 @@
       "supportsTablet": true,
       "usesAppleSignIn": true,
       "bundleIdentifier": "com.grocerytracker.app",
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "icon": "./assets/icon.png"
     },
     "android": {
       "package": "com.grocerytracker.app",
       "versionCode": 1,
+      "icon": "./assets/icon.png",
       "adaptiveIcon": {
-        "backgroundColor": "#F4F7F1"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#174C3D"
       }
     },
     "plugins": [
@@ -27,12 +31,26 @@
       "expo-apple-authentication",
       "expo-web-browser",
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-mark.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#174C3D",
+          "dark": {
+            "image": "./assets/splash-mark.png",
+            "backgroundColor": "#174C3D"
+          }
+        }
+      ],
+      [
         "expo-notifications",
         {
-          "defaultChannel": "expiry-reminders",
+          "defaultChannel": "pantry-reminders",
           "enableBackgroundRemoteNotifications": false
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true

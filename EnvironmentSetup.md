@@ -20,7 +20,7 @@ The sync API uses MongoDB transactions. `MONGODB_URI` must connect to a replica 
 
 Copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `EXPO_PUBLIC_API_URL`. Expo only exposes variables prefixed with `EXPO_PUBLIC_`; do not place secrets in mobile environment variables. Use `localhost` for an iOS simulator, `10.0.2.2` for the standard Android emulator, or a reachable LAN address for a physical device.
 
-For Google sign-in, set the matching `EXPO_PUBLIC_GOOGLE_*_CLIENT_ID` values in the mobile environment and configure `GOOGLE_CLIENT_ID` on the server with the accepted client ID(s). Apple sign-in requires the Apple capability enabled for the app identifier and `APPLE_CLIENT_ID` set on the server. Provider tokens are verified by the API; no provider secret belongs in the mobile app.
+For Google sign-in, set the matching `EXPO_PUBLIC_GOOGLE_*_CLIENT_ID` values in the mobile environment and configure `GOOGLE_CLIENT_ID` on the server with the accepted client ID(s). Android sign-in uses the Web client ID with Credential Manager; the Android OAuth client must also match the app package name and signing certificate SHA-1 in Google Cloud. Apple sign-in requires the Apple capability enabled for the app identifier and `APPLE_CLIENT_ID` set on the server. Provider tokens are verified by the API; no provider secret belongs in the mobile app.
 
 Household invitations are created by an owner or admin and expire after seven days. The app creates a one-time invitation code to share with the invited person. The recipient signs in with the invited email address and redeems the code in the app. Email delivery is not configured in this project.
 

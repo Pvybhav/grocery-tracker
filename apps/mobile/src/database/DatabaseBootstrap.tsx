@@ -37,8 +37,8 @@ export function DatabaseBootstrap({ children }: PropsWithChildren) {
 
   if (state.status === 'initializing') {
     return (
-      <View className="flex-1 items-center justify-center bg-[#f6f8f3] dark:bg-[#111812]">
-        <ActivityIndicator color="#5b8c46" />
+      <View className="flex-1 items-center justify-center bg-[#f3f7f4] dark:bg-[#0d1714]">
+        <ActivityIndicator color="#207a64" />
         <Text className="mt-3 text-sm text-slate-600 dark:text-slate-300">
           Preparing your local pantry...
         </Text>
@@ -48,7 +48,7 @@ export function DatabaseBootstrap({ children }: PropsWithChildren) {
 
   if (state.status === 'error') {
     return (
-      <View className="flex-1 justify-center bg-[#f6f8f3] px-6 dark:bg-[#111812]">
+      <View className="flex-1 justify-center bg-[#f3f7f4] px-6 dark:bg-[#0d1714]">
         <Text className="text-xl font-bold text-slate-900 dark:text-white">
           Local storage could not be opened
         </Text>

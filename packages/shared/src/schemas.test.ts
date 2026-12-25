@@ -112,4 +112,41 @@ test('sync payloads are bounded and validate entity-specific data', () => {
     }).success,
     false,
   );
+  const shoppingItemPayload = {
+    id: 'shopping-item-1',
+    household_id: '0123456789abcdef01234567',
+    shopping_list_id: 'shopping-list-1',
+    grocery_item_id: null,
+    name: 'Rice',
+    quantity: 2,
+    base_unit: 'kg',
+    checked: 1,
+    stock_added: 1,
+    unit_price: null,
+    checked_at: '2026-01-01T00:00:00.000Z',
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const shoppingChange = {
+    ...validChange,
+    entityType: 'shopping_list_item',
+    entityId: shoppingItemPayload.id,
+    payload: shoppingItemPayload,
+  };
+  assert.equal(
+    syncRequestSchema.safeParse({
+      deviceId: '00000000-0000-4000-8000-000000000001',
+      changes: [shoppingChange],
+    }).success,
+    true,
+  );
+  const legacyPayload: Record<string, unknown> = { ...shoppingItemPayload };
+  delete legacyPayload.base_unit;
+  delete legacyPayload.stock_added;
+  assert.equal(
+    syncRequestSchema.safeParse({
+      deviceId: '00000000-0000-4000-8000-000000000001',
+      changes: [{ ...shoppingChange, payload: legacyPayload }],
+    }).success,
+    true,
+  );
 });

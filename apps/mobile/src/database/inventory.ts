@@ -2,6 +2,7 @@ import type { HouseholdMembership, User } from '@grocery/shared';
 import { withDatabaseTransaction } from './transaction';
 import type { SqliteDatabase } from './types';
 import { LocalDatabaseError } from './errors';
+import { notifyLocalDataChanged } from '../sync/local-change-events';
 
 export interface InventoryBatch {
   id: string;
@@ -33,6 +34,21 @@ export interface StockTransaction {
   createdAt: string;
 }
 
+export interface StockConsumptionResult {
+  itemId: string;
+  itemName: string;
+  baseUnit: string;
+  remainingQuantity: number;
+  depleted: boolean;
+  restockQuantityAdded: number;
+}
+
+export interface StockUndoResult {
+  itemName: string;
+  changeAmount: number;
+  baseUnit: string;
+}
+
 export interface AddStockInput {
   householdId: string;
   name: string;
@@ -42,6 +58,21 @@ export interface AddStockInput {
   lowStockThreshold?: number;
   expiresAt?: string;
   storageLocation?: string;
+}
+
+export interface CreateInventoryItemInput {
+  householdId: string;
+  name: string;
+  category?: string;
+  baseUnit: string;
+  lowStockThreshold?: number;
+}
+
+export interface UpdateInventoryItemInput {
+  name: string;
+  category?: string;
+  baseUnit: string;
+  lowStockThreshold: number;
 }
 
 interface InventoryItemQueryRow {
@@ -176,6 +207,172 @@ async function listInventoryWithDatabase(
   return readInventory(database, householdId);
 }
 
+async function createInventoryItemWithDatabase(
+  database: SqliteDatabase,
+  input: CreateInventoryItemInput,
+  makeId: () => string,
+): Promise<void> {
+  const name = assertText(input.name, 'Item name', 120);
+  const baseUnit = assertText(input.baseUnit, 'Unit', 32);
+  const category = input.category?.trim().slice(0, 60) || null;
+  const lowStockThreshold = input.lowStockThreshold ?? 0;
+  if (!Number.isFinite(lowStockThreshold) || lowStockThreshold < 0) {
+    throw new InventoryError('Low-stock threshold cannot be negative');
+  }
+  const now = new Date().toISOString();
+
+  await withDatabaseTransaction(database, async () => {
+    const household = await database.getFirstAsync<{ id: string }>(
+      'SELECT id FROM households WHERE id = ?',
+      input.householdId,
+    );
+    if (!household)
+      throw new InventoryError('Household is not available in local storage');
+    const duplicate = await database.getFirstAsync<{ id: string }>(
+      `SELECT id FROM grocery_items
+       WHERE household_id = ? AND name = ? COLLATE NOCASE`,
+      input.householdId,
+      name,
+    );
+    if (duplicate) {
+      throw new InventoryError(
+        'This pantry item already exists. Search for it and restock it instead.',
+      );
+    }
+
+    await database.runAsync(
+      `INSERT INTO grocery_items
+        (id, household_id, name, category, base_unit, low_stock_threshold, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      makeId(),
+      input.householdId,
+      name,
+      category,
+      baseUnit,
+      lowStockThreshold,
+      now,
+      now,
+    );
+  });
+}
+
+async function updateInventoryItemWithDatabase(
+  database: SqliteDatabase,
+  householdId: string,
+  itemId: string,
+  input: UpdateInventoryItemInput,
+): Promise<void> {
+  const name = assertText(input.name, 'Item name', 120);
+  const baseUnit = assertText(input.baseUnit, 'Unit', 32);
+  const category = input.category?.trim().slice(0, 60) || null;
+  if (
+    !Number.isFinite(input.lowStockThreshold) ||
+    input.lowStockThreshold < 0
+  ) {
+    throw new InventoryError('Low-stock threshold cannot be negative');
+  }
+  const now = new Date().toISOString();
+
+  await withDatabaseTransaction(database, async () => {
+    const item = await database.getFirstAsync<{
+      id: string;
+      base_unit: string;
+    }>(
+      `SELECT id, base_unit FROM grocery_items
+       WHERE id = ? AND household_id = ?`,
+      itemId,
+      householdId,
+    );
+    if (!item) throw new InventoryError('Pantry item was not found');
+
+    const duplicate = await database.getFirstAsync<{ id: string }>(
+      `SELECT id FROM grocery_items
+       WHERE household_id = ? AND name = ? COLLATE NOCASE AND id != ?`,
+      householdId,
+      name,
+      itemId,
+    );
+    if (duplicate) {
+      throw new InventoryError('Another pantry item already uses this name');
+    }
+
+    if (item.base_unit.toLowerCase() !== baseUnit.toLowerCase()) {
+      const hasHistory = await database.getFirstAsync<{ id: string }>(
+        `SELECT id FROM inventory_batches WHERE grocery_item_id = ?
+         UNION ALL
+         SELECT id FROM stock_transactions WHERE grocery_item_id = ?
+         UNION ALL
+         SELECT id FROM shopping_list_items WHERE grocery_item_id = ?
+         LIMIT 1`,
+        itemId,
+        itemId,
+        itemId,
+      );
+      if (hasHistory) {
+        throw new InventoryError(
+          'The unit cannot be changed after stock or shopping activity has been recorded',
+        );
+      }
+    }
+
+    await database.runAsync(
+      `UPDATE grocery_items
+       SET name = ?, category = ?, base_unit = ?, low_stock_threshold = ?, updated_at = ?
+       WHERE id = ? AND household_id = ?`,
+      name,
+      category,
+      baseUnit,
+      input.lowStockThreshold,
+      now,
+      itemId,
+      householdId,
+    );
+  });
+}
+
+async function deleteInventoryItemWithDatabase(
+  database: SqliteDatabase,
+  householdId: string,
+  itemId: string,
+): Promise<void> {
+  await withDatabaseTransaction(database, async () => {
+    const item = await database.getFirstAsync<{ id: string }>(
+      'SELECT id FROM grocery_items WHERE id = ? AND household_id = ?',
+      itemId,
+      householdId,
+    );
+    if (!item) throw new InventoryError('Pantry item was not found');
+
+    await database.runAsync(
+      'DELETE FROM reminder_settings WHERE grocery_item_id = ? AND household_id = ?',
+      itemId,
+      householdId,
+    );
+    await database.runAsync(
+      `UPDATE shopping_list_items SET grocery_item_id = NULL
+       WHERE grocery_item_id = ? AND shopping_list_id IN (
+         SELECT id FROM shopping_lists WHERE household_id = ?
+       )`,
+      itemId,
+      householdId,
+    );
+    await database.runAsync(
+      'DELETE FROM stock_transactions WHERE grocery_item_id = ? AND household_id = ?',
+      itemId,
+      householdId,
+    );
+    await database.runAsync(
+      'DELETE FROM inventory_batches WHERE grocery_item_id = ?',
+      itemId,
+    );
+    await database.runAsync(
+      'DELETE FROM grocery_items WHERE id = ? AND household_id = ?',
+      itemId,
+      householdId,
+    );
+  });
+}
+
 async function addStockWithDatabase(
   database: SqliteDatabase,
   input: AddStockInput,
@@ -280,16 +477,21 @@ async function consumeStockWithDatabase(
   batchId: string,
   quantity: number,
   makeId: () => string,
-): Promise<void> {
+): Promise<StockConsumptionResult> {
   assertQuantity(quantity);
   const createdAt = new Date().toISOString();
+  let consumption: StockConsumptionResult | undefined;
 
   await withDatabaseTransaction(database, async () => {
     const batch = await database.getFirstAsync<{
       grocery_item_id: string;
       quantity: number;
+      item_name: string;
+      base_unit: string;
+      low_stock_threshold: number;
     }>(
-      `SELECT b.grocery_item_id, b.quantity
+      `SELECT b.grocery_item_id, b.quantity, i.name AS item_name,
+              i.base_unit, i.low_stock_threshold
        FROM inventory_batches b
        JOIN grocery_items i ON i.id = b.grocery_item_id
        WHERE b.id = ? AND i.household_id = ?`,
@@ -300,6 +502,11 @@ async function consumeStockWithDatabase(
     if (batch.quantity < quantity) {
       throw new InventoryError('There is not enough stock in this batch');
     }
+    const totalBefore = await database.getFirstAsync<{ quantity: number }>(
+      `SELECT COALESCE(SUM(quantity), 0) AS quantity
+       FROM inventory_batches WHERE grocery_item_id = ?`,
+      batch.grocery_item_id,
+    );
 
     const update = await database.runAsync(
       `UPDATE inventory_batches SET quantity = quantity - ?
@@ -324,7 +531,120 @@ async function consumeStockWithDatabase(
       -quantity,
       createdAt,
     );
+
+    const totalAfter = await database.getFirstAsync<{ quantity: number }>(
+      `SELECT COALESCE(SUM(quantity), 0) AS quantity
+       FROM inventory_batches WHERE grocery_item_id = ?`,
+      batch.grocery_item_id,
+    );
+    const remainingQuantity = totalAfter?.quantity ?? 0;
+    const thresholdReached =
+      ((totalBefore?.quantity ?? 0) > batch.low_stock_threshold &&
+        remainingQuantity <= batch.low_stock_threshold) ||
+      ((totalBefore?.quantity ?? 0) > 0 && remainingQuantity <= 0);
+    let restockQuantityAdded = 0;
+    if (thresholdReached) {
+      await addAutomaticRestockToShoppingList(
+        database,
+        householdId,
+        batch.grocery_item_id,
+        batch.item_name,
+        quantity,
+        batch.base_unit,
+        createdAt,
+        makeId,
+      );
+      restockQuantityAdded = quantity;
+    }
+    consumption = {
+      itemId: batch.grocery_item_id,
+      itemName: batch.item_name,
+      baseUnit: batch.base_unit,
+      remainingQuantity,
+      depleted: remainingQuantity <= 0,
+      restockQuantityAdded,
+    };
   });
+  if (!consumption) {
+    throw new InventoryError('Stock consumption completed without a result');
+  }
+  return consumption;
+}
+
+async function addAutomaticRestockToShoppingList(
+  database: SqliteDatabase,
+  householdId: string,
+  itemId: string,
+  itemName: string,
+  quantity: number,
+  baseUnit: string,
+  now: string,
+  makeId: () => string,
+): Promise<void> {
+  let list = await database.getFirstAsync<{ id: string }>(
+    `SELECT id FROM shopping_lists
+     WHERE household_id = ? AND status = 'active'
+     ORDER BY updated_at DESC, created_at DESC
+     LIMIT 1`,
+    householdId,
+  );
+  if (!list) {
+    const listId = makeId();
+    await database.runAsync(
+      `INSERT INTO shopping_lists
+        (id, household_id, title, status, created_at, updated_at)
+       VALUES (?, ?, 'Restock', 'active', ?, ?)`,
+      listId,
+      householdId,
+      now,
+      now,
+    );
+    list = { id: listId };
+  }
+
+  const existingItem = await database.getFirstAsync<{ id: string }>(
+    `SELECT id FROM shopping_list_items
+     WHERE shopping_list_id = ? AND grocery_item_id = ?
+       AND checked = 0 AND stock_added = 0
+     ORDER BY created_at DESC LIMIT 1`,
+    list.id,
+    itemId,
+  );
+  if (existingItem) {
+    await database.runAsync(
+      `UPDATE shopping_list_items
+       SET quantity = quantity + ?, base_unit = ?
+       WHERE id = ?`,
+      quantity,
+      baseUnit,
+      existingItem.id,
+    );
+    await database.runAsync(
+      'UPDATE shopping_lists SET updated_at = ? WHERE id = ?',
+      now,
+      list.id,
+    );
+    return;
+  }
+
+  await database.runAsync(
+    `INSERT INTO shopping_list_items
+      (id, shopping_list_id, grocery_item_id, name, quantity, base_unit,
+       checked, stock_added, unit_price, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 0, NULL, ?)`,
+    makeId(),
+    list.id,
+    itemId,
+    itemName,
+    quantity,
+    baseUnit,
+    now,
+  );
+  await database.runAsync(
+    'UPDATE shopping_lists SET updated_at = ? WHERE id = ?',
+    now,
+    list.id,
+  );
 }
 
 async function listStockTransactionsWithDatabase(
@@ -355,6 +675,139 @@ async function listStockTransactionsWithDatabase(
   }));
 }
 
+async function undoStockTransactionWithDatabase(
+  database: SqliteDatabase,
+  householdId: string,
+  transactionId: string,
+): Promise<StockUndoResult> {
+  let undone: StockUndoResult | undefined;
+  await withDatabaseTransaction(database, async () => {
+    const transaction = await database.getFirstAsync<{
+      id: string;
+      grocery_item_id: string;
+      item_name: string;
+      batch_id: string | null;
+      change_amount: number;
+      base_unit: string;
+      created_at: string;
+    }>(
+      `SELECT t.id, t.grocery_item_id, i.name AS item_name, t.batch_id,
+              t.change_amount, i.base_unit, t.created_at
+       FROM stock_transactions t
+       JOIN grocery_items i ON i.id = t.grocery_item_id
+       WHERE t.id = ? AND t.household_id = ?`,
+      transactionId,
+      householdId,
+    );
+    if (!transaction) {
+      throw new InventoryError('This stock activity is no longer available');
+    }
+    if (!transaction.batch_id || transaction.change_amount === 0) {
+      throw new InventoryError('This stock activity can no longer be undone');
+    }
+
+    const batch = await database.getFirstAsync<{
+      quantity: number;
+    }>(
+      `SELECT b.quantity FROM inventory_batches b
+       JOIN grocery_items i ON i.id = b.grocery_item_id
+       WHERE b.id = ? AND b.grocery_item_id = ? AND i.household_id = ?`,
+      transaction.batch_id,
+      transaction.grocery_item_id,
+      householdId,
+    );
+    if (!batch) {
+      throw new InventoryError(
+        'The related stock batch is no longer available to undo',
+      );
+    }
+
+    if (transaction.change_amount > 0) {
+      if (batch.quantity < transaction.change_amount) {
+        throw new InventoryError(
+          'This restock cannot be undone because some of its stock has already been used',
+        );
+      }
+
+      const purchasedItems = await database.getAllAsync<{
+        id: string;
+        shopping_list_id: string;
+      }>(
+        `SELECT id, shopping_list_id FROM shopping_list_items
+         WHERE grocery_item_id = ? AND checked = 1 AND stock_added = 1
+           AND checked_at = ?`,
+        transaction.grocery_item_id,
+        transaction.created_at,
+      );
+      if (purchasedItems.length > 1) {
+        throw new InventoryError(
+          'This purchase matches multiple shopping items and cannot be safely undone',
+        );
+      }
+
+      const update = await database.runAsync(
+        `UPDATE inventory_batches SET quantity = quantity - ?
+         WHERE id = ? AND quantity >= ?`,
+        transaction.change_amount,
+        transaction.batch_id,
+        transaction.change_amount,
+      );
+      if (update.changes !== 1) {
+        throw new InventoryError(
+          'Stock changed before this update; refresh and try again',
+        );
+      }
+
+      const purchasedItem = purchasedItems[0];
+      if (purchasedItem) {
+        await database.runAsync(
+          `UPDATE shopping_list_items
+           SET checked = 0, stock_added = 0, checked_at = NULL
+           WHERE id = ? AND checked = 1 AND stock_added = 1`,
+          purchasedItem.id,
+        );
+        await database.runAsync(
+          'UPDATE shopping_lists SET updated_at = ? WHERE id = ?',
+          new Date().toISOString(),
+          purchasedItem.shopping_list_id,
+        );
+      }
+    } else {
+      const update = await database.runAsync(
+        `UPDATE inventory_batches SET quantity = quantity + ?
+         WHERE id = ?`,
+        Math.abs(transaction.change_amount),
+        transaction.batch_id,
+      );
+      if (update.changes !== 1) {
+        throw new InventoryError(
+          'Stock changed before this update; refresh and try again',
+        );
+      }
+    }
+
+    const deletion = await database.runAsync(
+      'DELETE FROM stock_transactions WHERE id = ? AND household_id = ?',
+      transactionId,
+      householdId,
+    );
+    if (deletion.changes !== 1) {
+      throw new InventoryError(
+        'Stock activity changed before this update; refresh and try again',
+      );
+    }
+    undone = {
+      itemName: transaction.item_name,
+      changeAmount: transaction.change_amount,
+      baseUnit: transaction.base_unit,
+    };
+  });
+  if (!undone) {
+    throw new InventoryError('Stock activity completed without an undo result');
+  }
+  return undone;
+}
+
 export function createInventoryRepository(
   database: SqliteDatabase,
   makeId: () => string,
@@ -364,6 +817,15 @@ export function createInventoryRepository(
       provisionLocalHouseholdWithDatabase(database, user, household),
     listInventory: (householdId: string) =>
       listInventoryWithDatabase(database, householdId),
+    createInventoryItem: (input: CreateInventoryItemInput) =>
+      createInventoryItemWithDatabase(database, input, makeId),
+    updateInventoryItem: (
+      householdId: string,
+      itemId: string,
+      input: UpdateInventoryItemInput,
+    ) => updateInventoryItemWithDatabase(database, householdId, itemId, input),
+    deleteInventoryItem: (householdId: string, itemId: string) =>
+      deleteInventoryItemWithDatabase(database, householdId, itemId),
     addStock: (input: AddStockInput) =>
       addStockWithDatabase(database, input, makeId),
     consumeStock: (householdId: string, batchId: string, quantity: number) =>
@@ -376,6 +838,8 @@ export function createInventoryRepository(
       ),
     listStockTransactions: (householdId: string, limit = 20) =>
       listStockTransactionsWithDatabase(database, householdId, limit),
+    undoStockTransaction: (householdId: string, transactionId: string) =>
+      undoStockTransactionWithDatabase(database, householdId, transactionId),
   };
 }
 
@@ -402,14 +866,43 @@ export async function listInventory(
 
 export async function addStock(input: AddStockInput): Promise<void> {
   await (await getRepository()).addStock(input);
+  notifyLocalDataChanged();
+}
+
+export async function createInventoryItem(
+  input: CreateInventoryItemInput,
+): Promise<void> {
+  await (await getRepository()).createInventoryItem(input);
+  notifyLocalDataChanged();
+}
+
+export async function updateInventoryItem(
+  householdId: string,
+  itemId: string,
+  input: UpdateInventoryItemInput,
+): Promise<void> {
+  await (await getRepository()).updateInventoryItem(householdId, itemId, input);
+  notifyLocalDataChanged();
+}
+
+export async function deleteInventoryItem(
+  householdId: string,
+  itemId: string,
+): Promise<void> {
+  await (await getRepository()).deleteInventoryItem(householdId, itemId);
+  notifyLocalDataChanged();
 }
 
 export async function consumeStock(
   householdId: string,
   batchId: string,
   quantity: number,
-): Promise<void> {
-  await (await getRepository()).consumeStock(householdId, batchId, quantity);
+): Promise<StockConsumptionResult> {
+  const result = await (
+    await getRepository()
+  ).consumeStock(householdId, batchId, quantity);
+  notifyLocalDataChanged();
+  return result;
 }
 
 export async function listStockTransactions(
@@ -417,6 +910,17 @@ export async function listStockTransactions(
   limit = 20,
 ): Promise<StockTransaction[]> {
   return (await getRepository()).listStockTransactions(householdId, limit);
+}
+
+export async function undoStockTransaction(
+  householdId: string,
+  transactionId: string,
+): Promise<StockUndoResult> {
+  const result = await (
+    await getRepository()
+  ).undoStockTransaction(householdId, transactionId);
+  notifyLocalDataChanged();
+  return result;
 }
 
 async function readInventory(

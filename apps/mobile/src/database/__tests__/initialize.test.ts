@@ -71,6 +71,19 @@ test('initialization creates the versioned schema and enforces foreign keys', as
         .get() as object | undefined) !== undefined,
       true,
     );
+    assert.equal(
+      (database.raw
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'outbox_stock_transactions_delete'",
+        )
+        .get() as object | undefined) !== undefined,
+      true,
+    );
+    const shoppingColumns = database.raw
+      .prepare('PRAGMA table_info(shopping_list_items)')
+      .all() as { name: string }[];
+    assert.ok(shoppingColumns.some(({ name }) => name === 'base_unit'));
+    assert.ok(shoppingColumns.some(({ name }) => name === 'stock_added'));
     assert.throws(() =>
       database.raw
         .prepare(

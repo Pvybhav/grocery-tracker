@@ -1,20 +1,13 @@
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  Platform,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { Card } from '../../src/components/Card';
 import { Screen } from '../../src/components/Screen';
 import { SectionHeading } from '../../src/components/SectionHeading';
 import { useAuth } from '../../src/auth/AuthProvider';
+import { useGoogleSignIn } from '../../src/auth/useGoogleSignIn';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -108,28 +101,23 @@ function GoogleSignInButton({
   disabled: boolean;
   run(action: () => Promise<void>): void;
   clearError(): void;
+  webClientId?: string;
+  iosClientId?: string;
+  androidClientId?: string;
   onSignIn(idToken: string): Promise<void>;
 }) {
-  const [googleRequest, , promptGoogle] = Google.useIdTokenAuthRequest({
+  const { isReady, signInWithGoogle } = useGoogleSignIn({
     webClientId: googleWebClientId,
     iosClientId: googleIosClientId,
     androidClientId: googleAndroidClientId,
+    onSignIn,
   });
-
-  const signInWithGoogle = async () => {
-    if (!googleRequest) return;
-    const result = await promptGoogle();
-    if (result.type !== 'success') return;
-    const idToken = result.params.id_token;
-    if (!idToken) throw new Error('Google did not return an ID token');
-    await onSignIn(idToken);
-  };
 
   return (
     <ActionButton
       label="Continue with Google"
       secondary
-      disabled={disabled || !googleRequest}
+      disabled={disabled || !isReady}
       onPress={() => {
         clearError();
         run(signInWithGoogle);
@@ -230,13 +218,13 @@ export default function AuthenticationScreen() {
     user,
     households,
     householdsLoaded,
-    isLoading,
+    isOfflineMode,
     error,
     clearError,
+    continueOffline,
     signIn,
     signUp,
     signInWithProvider,
-    refreshHouseholds,
   } = useAuth();
   const [isSignUp, setIsSignUp] = useState(false);
   const [displayName, setDisplayName] = useState('');
@@ -245,6 +233,7 @@ export default function AuthenticationScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [startingOffline, setStartingOffline] = useState(false);
 
   useEffect(() => {
     void AppleAuthentication.isAvailableAsync()
@@ -254,32 +243,42 @@ export default function AuthenticationScreen() {
       });
   }, []);
 
-  if (isLoading) {
-    return (
-      <Screen>
-        <ActivityIndicator accessibilityLabel="Loading account" />
-      </Screen>
-    );
-  }
   if (user && householdsLoaded && households.length > 0) {
     return <Redirect href="/(tabs)" />;
   }
-  if (user && !householdsLoaded) {
+  if (user && !householdsLoaded && !isOfflineMode) {
     return (
       <Screen>
         <SectionHeading
-          eyebrow="CONNECTING"
-          title="Loading your household"
-          subtitle={error ?? 'Please wait while we load your account.'}
+          eyebrow="ACCOUNT"
+          title={`Welcome, ${user.displayName}`}
+          subtitle="Your account is signed in. You can use the local pantry while household details connect."
         />
         {error ? (
-          <ActionButton
-            label="Try again"
-            onPress={() => {
-              clearError();
-              void refreshHouseholds();
-            }}
-          />
+          <Text accessibilityRole="alert" className="mt-4 text-sm text-red-600">
+            {error}
+          </Text>
+        ) : null}
+        <ActionButton
+          label={startingOffline ? 'Opening local pantry…' : 'Continue offline'}
+          disabled={startingOffline}
+          onPress={() => {
+            setStartingOffline(true);
+            void continueOffline()
+              .catch((offlineError: unknown) => {
+                setLocalError(
+                  offlineError instanceof Error
+                    ? offlineError.message
+                    : 'Could not open the local pantry.',
+                );
+              })
+              .finally(() => setStartingOffline(false));
+          }}
+        />
+        {localError ? (
+          <Text accessibilityRole="alert" className="mt-3 text-sm text-red-600">
+            {localError}
+          </Text>
         ) : null}
       </Screen>
     );
@@ -301,7 +300,7 @@ export default function AuthenticationScreen() {
 
   const googleConfigured =
     Platform.OS === 'android'
-      ? Boolean(googleAndroidClientId)
+      ? Boolean(googleWebClientId)
       : Platform.OS === 'ios'
         ? Boolean(googleIosClientId)
         : Boolean(googleWebClientId);
@@ -327,7 +326,7 @@ export default function AuthenticationScreen() {
       <SectionHeading
         eyebrow="WELCOME"
         title="Your grocery space"
-        subtitle="Sign in or create an account to start sharing your household pantry."
+        subtitle="Sign in to sync and share, or use a private pantry stored on this device."
       />
       <Card className="mt-6">
         {isSignUp ? (
@@ -410,11 +409,15 @@ export default function AuthenticationScreen() {
             disabled={submitting}
             run={(action) => void perform(action)}
             clearError={clearError}
+            webClientId={googleWebClientId}
+            iosClientId={googleIosClientId}
+            androidClientId={googleAndroidClientId}
             onSignIn={(idToken) => signInWithProvider('google', idToken)}
           />
         ) : (
           <Text className="mt-3 text-center text-xs text-slate-500 dark:text-slate-400">
-            Configure a Google OAuth client ID for this platform to enable Google sign-in.
+            Configure a Google OAuth client ID for this platform to enable
+            Google sign-in.
           </Text>
         )}
         {appleAvailable ? (
@@ -429,6 +432,41 @@ export default function AuthenticationScreen() {
           />
         ) : null}
       </View>
+      <Card className="mt-6">
+        <Text className="text-lg font-semibold text-slate-900 dark:text-white">
+          Use without an account
+        </Text>
+        <Text className="mt-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
+          Your pantry and shopping lists stay on this device and work offline.
+          They are not automatically transferred to a cloud household if you
+          sign in later.
+        </Text>
+        {error || localError ? (
+          <Text
+            accessibilityRole="alert"
+            className="mt-3 text-sm leading-5 text-red-600"
+          >
+            {localError ?? error}
+          </Text>
+        ) : null}
+        <ActionButton
+          label={startingOffline ? 'Opening local pantry…' : 'Continue offline'}
+          disabled={submitting || startingOffline}
+          onPress={() => {
+            setStartingOffline(true);
+            setLocalError(null);
+            void continueOffline()
+              .catch((offlineError: unknown) => {
+                setLocalError(
+                  offlineError instanceof Error
+                    ? offlineError.message
+                    : 'Could not open the local pantry.',
+                );
+              })
+              .finally(() => setStartingOffline(false));
+          }}
+        />
+      </Card>
     </Screen>
   );
 }

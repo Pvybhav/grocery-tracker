@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { Card } from '../../src/components/Card';
+import {
+  DropdownField,
+  UNIT_OPTIONS,
+} from '../../src/components/DropdownField';
 import { Screen } from '../../src/components/Screen';
 import { SectionHeading } from '../../src/components/SectionHeading';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { provisionLocalHousehold } from '../../src/database/inventory';
 import {
   addShoppingListItem,
   archiveShoppingList,
   createShoppingList,
   listShoppingLists,
+  moveShoppingListItem,
   removeShoppingListItem,
   setShoppingListItemChecked,
   ShoppingError,
@@ -65,7 +71,16 @@ export default function ShoppingScreen() {
   const [newListTitle, setNewListTitle] = useState('');
   const [itemName, setItemName] = useState('');
   const [quantity, setQuantity] = useState('1');
+  const [baseUnit, setBaseUnit] = useState('pcs');
   const [unitPrice, setUnitPrice] = useState('');
+  const [showCreateList, setShowCreateList] = useState(false);
+  const [movingItem, setMovingItem] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [itemDisplayMode, setItemDisplayMode] = useState<'compact' | 'details'>(
+    'compact',
+  );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +110,6 @@ export default function ShoppingScreen() {
       setLoading(true);
       setError(null);
       try {
-        await provisionLocalHousehold(user, household);
         const currentLists = await listShoppingLists(household.id);
         if (active) {
           setLists(currentLists);
@@ -145,6 +159,7 @@ export default function ShoppingScreen() {
       );
       setSelectedListId(id);
       setNewListTitle('');
+      setShowCreateList(false);
     });
   };
 
@@ -156,9 +171,11 @@ export default function ShoppingScreen() {
         itemName,
         Number(quantity),
         unitPrice.trim() ? Number(unitPrice) : undefined,
+        baseUnit,
       );
       setItemName('');
       setQuantity('1');
+      setBaseUnit('pcs');
       setUnitPrice('');
     });
   };
@@ -168,30 +185,50 @@ export default function ShoppingScreen() {
       <SectionHeading
         eyebrow="PLAN AHEAD"
         title="Shopping"
-        subtitle="Build lists, check off purchases, and track estimated expenses."
+        subtitle="Check off purchases to add their quantities to Pantry stock. Add a unit price to track spending."
       />
 
-      <Card className="mt-6">
-        <Text className="text-lg font-semibold text-slate-900 dark:text-white">
-          Create a list
-        </Text>
-        <Field
-          label="List name"
-          value={newListTitle}
-          onChangeText={setNewListTitle}
-          placeholder="e.g. Weekly groceries"
-        />
+      {!loading && lists.length > 0 ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ expanded: showCreateList }}
           disabled={saving}
-          onPress={addList}
-          className={`mt-4 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
-            saving ? 'opacity-50' : ''
-          }`}
+          onPress={() => setShowCreateList((current) => !current)}
+          className="mt-5 self-start rounded-xl border border-brand-600 px-4 py-2.5"
         >
-          <Text className="font-semibold text-white">Create shopping list</Text>
+          <Text className="font-semibold text-brand-700 dark:text-brand-200">
+            {showCreateList ? 'Cancel' : 'Create list'}
+          </Text>
         </Pressable>
-      </Card>
+      ) : null}
+
+      {!loading && (lists.length === 0 || showCreateList) ? (
+        <Card className="mt-5">
+          <Text className="text-lg font-semibold text-slate-900 dark:text-white">
+            {lists.length === 0
+              ? 'Create your first list'
+              : 'New shopping list'}
+          </Text>
+          <Field
+            label="List name"
+            value={newListTitle}
+            onChangeText={setNewListTitle}
+            placeholder="e.g. Weekly groceries"
+          />
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving}
+            onPress={addList}
+            className={`mt-4 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
+              saving ? 'opacity-50' : ''
+            }`}
+          >
+            <Text className="font-semibold text-white">
+              {saving ? 'Creating…' : 'Create shopping list'}
+            </Text>
+          </Pressable>
+        </Card>
+      ) : null}
 
       {error ? (
         <Text accessibilityRole="alert" className="mt-4 text-sm text-red-600">
@@ -200,17 +237,8 @@ export default function ShoppingScreen() {
       ) : null}
 
       {loading ? (
-        <ActivityIndicator className="mt-8" color="#5b8c46" />
-      ) : lists.length === 0 ? (
-        <Card className="mt-5">
-          <Text className="text-base font-semibold text-slate-900 dark:text-white">
-            Your lists will appear here
-          </Text>
-          <Text className="mt-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
-            Create a list above, then add the groceries you need.
-          </Text>
-        </Card>
-      ) : (
+        <ActivityIndicator className="mt-8" color="#207a64" />
+      ) : lists.length === 0 ? null : (
         <>
           <SectionHeading
             className="mt-8"
@@ -266,15 +294,21 @@ export default function ShoppingScreen() {
                     />
                   </View>
                   <View className="flex-1">
-                    <Field
-                      label="Unit price (optional)"
-                      value={unitPrice}
-                      onChangeText={setUnitPrice}
-                      placeholder="0.00"
-                      keyboardType="decimal-pad"
+                    <DropdownField
+                      label="Unit"
+                      value={baseUnit}
+                      onChange={setBaseUnit}
+                      options={UNIT_OPTIONS}
                     />
                   </View>
                 </View>
+                <Field
+                  label="Unit price (optional)"
+                  value={unitPrice}
+                  onChangeText={setUnitPrice}
+                  placeholder="0.00"
+                  keyboardType="decimal-pad"
+                />
                 <Pressable
                   accessibilityRole="button"
                   disabled={saving || !itemName.trim()}
@@ -293,74 +327,142 @@ export default function ShoppingScreen() {
                     This list is empty. Add your first item above.
                   </Text>
                 ) : (
-                  selectedList.items.map((item, index) => (
-                    <View
-                      key={item.id}
-                      className={`flex-row items-center gap-3 py-3 ${
-                        index > 0
-                          ? 'border-t border-slate-100 dark:border-slate-800'
-                          : ''
-                      }`}
-                    >
-                      <Pressable
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: item.checked }}
-                        accessibilityLabel={`${item.name}, quantity ${item.quantity}`}
-                        disabled={saving}
-                        onPress={() => {
-                          if (!household) return;
-                          void runAction(() =>
-                            setShoppingListItemChecked(
-                              household.id,
-                              item.id,
-                              !item.checked,
-                            ),
-                          );
-                        }}
-                        className={`h-7 w-7 items-center justify-center rounded-lg border ${
-                          item.checked
-                            ? 'border-brand-600 bg-brand-600'
-                            : 'border-slate-300 dark:border-slate-600'
+                  <>
+                    <View className="mb-2 flex-row items-center justify-between">
+                      <Text className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                        Item display
+                      </Text>
+                      <View className="flex-row rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                        {(['compact', 'details'] as const).map((mode) => (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityState={{
+                              selected: itemDisplayMode === mode,
+                            }}
+                            key={mode}
+                            onPress={() => setItemDisplayMode(mode)}
+                            className={`rounded-lg px-3 py-1.5 ${
+                              itemDisplayMode === mode
+                                ? 'bg-white shadow-sm dark:bg-slate-700'
+                                : ''
+                            }`}
+                          >
+                            <Text
+                              className={`text-xs font-semibold capitalize ${
+                                itemDisplayMode === mode
+                                  ? 'text-brand-700 dark:text-brand-100'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {mode}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                    {selectedList.items.map((item, index) => (
+                      <View
+                        key={item.id}
+                        className={`flex-row items-center gap-3 py-3 ${
+                          index > 0
+                            ? 'border-t border-slate-100 dark:border-slate-800'
+                            : ''
                         }`}
                       >
-                        <Text className="font-bold text-white">
-                          {item.checked ? '✓' : ''}
-                        </Text>
-                      </Pressable>
-                      <View className="flex-1">
-                        <Text
-                          className={`font-medium ${
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: item.checked }}
+                          accessibilityLabel={`${item.name}, quantity ${item.quantity}`}
+                          disabled={saving}
+                          onPress={() => {
+                            if (!household) return;
+                            void runAction(() =>
+                              setShoppingListItemChecked(
+                                household.id,
+                                item.id,
+                                !item.checked,
+                              ),
+                            );
+                          }}
+                          className={`h-7 w-7 items-center justify-center rounded-lg border ${
                             item.checked
-                              ? 'text-slate-400 line-through'
-                              : 'text-slate-900 dark:text-white'
+                              ? 'border-brand-600 bg-brand-600'
+                              : 'border-slate-300 dark:border-slate-600'
                           }`}
                         >
-                          {item.name} · {item.quantity}
-                        </Text>
-                        {item.unitPrice !== null ? (
-                          <Text className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            {formatAmount(item.unitPrice)} each
+                          <Text className="font-bold text-white">
+                            {item.checked ? '✓' : ''}
                           </Text>
-                        ) : null}
+                        </Pressable>
+                        <View className="flex-1">
+                          <Text
+                            numberOfLines={
+                              itemDisplayMode === 'compact' ? 1 : 2
+                            }
+                            className={`font-medium ${
+                              item.checked
+                                ? 'text-slate-400 line-through'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            {itemDisplayMode === 'compact'
+                              ? `${item.name} · ${item.quantity} ${item.baseUnit}${
+                                  item.unitPrice !== null
+                                    ? ` · ${formatAmount(item.unitPrice)} each`
+                                    : ''
+                                }${item.stockAdded ? ' · In pantry' : ''}`
+                              : `${item.name} · ${item.quantity} ${item.baseUnit}`}
+                          </Text>
+                          {itemDisplayMode === 'details' &&
+                          item.unitPrice !== null ? (
+                            <Text className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                              {formatAmount(item.unitPrice)} each
+                            </Text>
+                          ) : null}
+                          {itemDisplayMode === 'details' && item.stockAdded ? (
+                            <Text className="mt-1 text-xs font-medium text-brand-700 dark:text-brand-200">
+                              Added to pantry
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View className="items-end gap-1">
+                          {lists.length > 1 &&
+                          !item.checked &&
+                          !item.stockAdded ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Move ${item.name} to another list`}
+                              disabled={saving}
+                              onPress={() =>
+                                setMovingItem({ id: item.id, name: item.name })
+                              }
+                              className="rounded-lg px-2 py-1"
+                            >
+                              <Text className="text-xs font-semibold text-brand-700 dark:text-brand-200">
+                                Move
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${item.name}`}
+                            disabled={saving}
+                            onPress={() => {
+                              if (!household) return;
+                              void runAction(() =>
+                                removeShoppingListItem(household.id, item.id),
+                              );
+                            }}
+                            className="rounded-lg px-2 py-1"
+                          >
+                            <Text className="text-xs font-semibold text-red-600">
+                              Remove
+                            </Text>
+                          </Pressable>
+                        </View>
                       </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${item.name}`}
-                        disabled={saving}
-                        onPress={() => {
-                          if (!household) return;
-                          void runAction(() =>
-                            removeShoppingListItem(household.id, item.id),
-                          );
-                        }}
-                        className="rounded-lg px-2 py-2"
-                      >
-                        <Text className="text-sm font-semibold text-red-600">
-                          Remove
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ))
+                    ))}
+                  </>
                 )}
               </Card>
               <Pressable
@@ -382,6 +484,64 @@ export default function ShoppingScreen() {
           ) : null}
         </>
       )}
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setMovingItem(null)}
+        transparent
+        visible={movingItem !== null}
+      >
+        <View className="flex-1 justify-end bg-black/40">
+          <Pressable
+            accessibilityLabel="Close move item options"
+            className="flex-1"
+            onPress={() => setMovingItem(null)}
+          />
+          <View className="max-h-[70%] rounded-t-3xl bg-white px-5 pb-8 pt-5 dark:bg-slate-900">
+            <Text className="mb-1 text-lg font-semibold text-slate-900 dark:text-white">
+              Move {movingItem?.name}
+            </Text>
+            <Text className="mb-4 text-sm text-slate-500 dark:text-slate-400">
+              Choose another active list.
+            </Text>
+            {error ? (
+              <Text
+                accessibilityRole="alert"
+                className="mb-3 text-sm text-red-600"
+              >
+                {error}
+              </Text>
+            ) : null}
+            <ScrollView>
+              {lists
+                .filter((list) => list.id !== selectedList?.id)
+                .map((list) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={saving}
+                    key={list.id}
+                    onPress={() => {
+                      if (!household || !movingItem) return;
+                      void runAction(async () => {
+                        await moveShoppingListItem(
+                          household.id,
+                          movingItem.id,
+                          list.id,
+                        );
+                        setSelectedListId(list.id);
+                        setMovingItem(null);
+                      });
+                    }}
+                    className="mb-2 rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800"
+                  >
+                    <Text className="font-medium text-slate-900 dark:text-white">
+                      {list.title}
+                    </Text>
+                  </Pressable>
+                ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }

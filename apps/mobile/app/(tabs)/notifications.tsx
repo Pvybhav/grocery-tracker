@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
+import { useColorScheme } from 'nativewind';
 import { Card } from '../../src/components/Card';
 import { Screen } from '../../src/components/Screen';
 import { SectionHeading } from '../../src/components/SectionHeading';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { provisionLocalHousehold } from '../../src/database/inventory';
 import {
   listExpirySchedules,
   listReminderSettings,
@@ -12,6 +12,7 @@ import {
   type ExpirySchedule,
   type ItemReminderSetting,
 } from '../../src/notifications/reminders';
+import { router } from 'expo-router';
 import {
   getExpiryNotificationPermission,
   requestExpiryNotificationPermission,
@@ -33,6 +34,8 @@ function formatDate(value: string): string {
 }
 
 export default function NotificationsScreen() {
+  const { colorScheme } = useColorScheme();
+  const isDark = colorScheme === 'dark';
   const { user, households } = useAuth();
   const household = households[0];
   const [settings, setSettings] = useState<ItemReminderSetting[]>([]);
@@ -50,7 +53,6 @@ export default function NotificationsScreen() {
     setLoading(true);
     setError(null);
     try {
-      await provisionLocalHousehold(user, household);
       const [granted, itemSettings] = await Promise.all([
         getExpiryNotificationPermission(),
         listReminderSettings(household.id),
@@ -167,8 +169,8 @@ export default function NotificationsScreen() {
         </Text>
         <Text className="mt-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
           {permissionGranted
-            ? 'Notifications are enabled on this device. Reminders are scheduled locally and work offline.'
-            : 'Allow notifications to receive expiry reminders on this device.'}
+            ? 'Notifications are enabled on this device. Expiry and out-of-stock alerts work offline.'
+            : 'Allow notifications to receive expiry and out-of-stock alerts on this device.'}
         </Text>
         {!permissionGranted ? (
           <Pressable
@@ -231,9 +233,12 @@ export default function NotificationsScreen() {
                   onValueChange={(enabled) =>
                     void updateSetting(setting, enabled, setting.leadTimeDays)
                   }
-                  trackColor={{ false: '#cbd5e1', true: '#8bb475' }}
+                  trackColor={{
+                    false: isDark ? '#475569' : '#cbd5e1',
+                    true: '#52b597',
+                  }}
                   value={setting.enabled}
-                  thumbColor={setting.enabled ? '#5b8c46' : '#f8fafc'}
+                  thumbColor={setting.enabled ? '#207a64' : '#f8fafc'}
                 />
               </View>
               <View className="mt-4 flex-row items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
@@ -376,6 +381,20 @@ export default function NotificationsScreen() {
                 Reminder {formatDate(schedule.scheduledFor)} · expires{' '}
                 {new Date(schedule.expiresAt).toLocaleDateString()}
               </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.push({
+                    pathname: '/pantry-items',
+                    params: { search: schedule.itemName },
+                  })
+                }
+                className="mt-2 self-start rounded-lg border border-brand-600 px-3 py-1.5"
+              >
+                <Text className="text-xs font-semibold text-brand-700 dark:text-brand-200">
+                  View pantry item
+                </Text>
+              </Pressable>
             </View>
           ))}
         </Card>

@@ -4,7 +4,7 @@ import { getDatabase } from '../database/connection';
 import { reconcileExpiryNotifications } from './expiryScheduler';
 import { reconcileRecurringNotifications } from './recurringScheduler';
 
-const expiryChannelId = 'expiry-reminders';
+const expiryChannelId = 'pantry-reminders';
 let synchronizationQueue: Promise<void> = Promise.resolve();
 
 function enqueueSynchronization(operation: () => Promise<void>): Promise<void> {
@@ -16,20 +16,24 @@ function enqueueSynchronization(operation: () => Promise<void>): Promise<void> {
 export async function initializeNotificationEngine(): Promise<void> {
   if (Platform.OS === 'web') return;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: false,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async ({ request }) => {
+      const isStockDepleted = request.content.data?.type === 'stock-depleted';
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: isStockDepleted,
+        shouldSetBadge: false,
+      };
+    },
   });
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(expiryChannelId, {
-      name: 'Expiry reminders',
-      description: 'Reminders for grocery items nearing their expiration date',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      name: 'Pantry reminders',
+      description: 'Expiry and out-of-stock reminders for pantry items',
+      importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#5b8c46',
+      lightColor: '#207a64',
+      sound: 'default',
     });
   }
 }
@@ -47,6 +51,30 @@ export async function requestExpiryNotificationPermission(): Promise<boolean> {
   if (current.granted) return true;
   const requested = await Notifications.requestPermissionsAsync();
   return requested.granted;
+}
+
+export async function notifyStockDepleted(
+  householdId: string,
+  groceryItemId: string,
+  itemName: string,
+  restockQuantity: number,
+  baseUnit: string,
+): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  if (!(await getExpiryNotificationPermission())) return false;
+  await initializeNotificationEngine();
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: `${itemName} is out of stock`,
+      body:
+        restockQuantity > 0
+          ? `Added ${restockQuantity} ${baseUnit} to your shopping list.`
+          : 'Add it to your shopping list when you are ready to restock.',
+      data: { householdId, groceryItemId, type: 'stock-depleted' },
+    },
+    trigger: null,
+  });
+  return true;
 }
 
 export async function synchronizeExpiryNotifications(

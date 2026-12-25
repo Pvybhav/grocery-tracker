@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { HouseholdMembership, User } from '@grocery/shared';
 import { initializeDatabase } from '../initialize';
 import { createInventoryRepository } from '../inventory';
+import { createSyncRepository } from '../sync';
 import {
   getDashboardInsightsWithDatabase,
   getExpenseReportWithDatabase,
@@ -77,6 +78,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
     const makeId = () => `id-${++id}`;
     const inventory = createInventoryRepository(database.adapter, makeId);
     const shopping = createShoppingRepository(database.adapter, makeId);
+    const sync = createSyncRepository(database.adapter, makeId);
     await inventory.provisionLocalHousehold(user, household);
     await inventory.addStock({
       householdId: household.id,
@@ -84,7 +86,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
       category: 'Grains',
       baseUnit: 'kg',
       quantity: 1,
-      lowStockThreshold: 2,
+      lowStockThreshold: 5,
       expiresAt: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000)
         .toISOString()
         .slice(0, 10),
@@ -94,7 +96,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
       household.id,
       'Weekly groceries',
     );
-    await shopping.addShoppingListItem(listId, 'Oats', 2, 3.25);
+    await shopping.addShoppingListItem(listId, 'Oats', 2, 3.25, 'kg');
     const [list] = await shopping.listShoppingLists(household.id);
     const item = list?.items[0];
     assert.ok(item);
@@ -104,7 +106,28 @@ test('shopping lists track checked purchases, expenses, and household insights',
     await shopping.setShoppingListItemChecked(household.id, item.id, true);
     const checkedList = (await shopping.listShoppingLists(household.id))[0];
     assert.equal(checkedList?.items[0]?.checked, true);
+    assert.equal(checkedList?.items[0]?.stockAdded, true);
+    assert.equal(checkedList?.items[0]?.baseUnit, 'kg');
     assert.ok(checkedList?.items[0]?.checkedAt);
+    const pendingChanges = await sync.listPendingOutbox(household.id, 100);
+    const syncedShoppingItem = pendingChanges.find(
+      (change) =>
+        change.entityType === 'shopping_list_item' &&
+        change.entityId === item.id,
+    );
+    assert.equal(syncedShoppingItem?.payload.base_unit, 'kg');
+    assert.equal(syncedShoppingItem?.payload.stock_added, 1);
+    assert.equal(
+      (await inventory.listInventory(household.id))[0]?.totalQuantity,
+      3,
+    );
+
+    await shopping.setShoppingListItemChecked(household.id, item.id, false);
+    await shopping.setShoppingListItemChecked(household.id, item.id, true);
+    assert.equal(
+      (await inventory.listInventory(household.id))[0]?.totalQuantity,
+      3,
+    );
 
     const insights = await getDashboardInsightsWithDatabase(
       database.adapter,
@@ -115,6 +138,18 @@ test('shopping lists track checked purchases, expenses, and household insights',
     assert.equal(insights.expiringSoonItems[0]?.name, 'Oats');
     assert.equal(insights.currentMonthSpend, 6.5);
     assert.equal(insights.frequentlyPurchasedItem?.name, 'Oats');
+
+    const [pantryItem] = await inventory.listInventory(household.id);
+    const batchToUse = pantryItem?.batches.find(
+      ({ quantity }) => quantity >= 1,
+    );
+    assert.ok(batchToUse);
+    await inventory.consumeStock(household.id, batchToUse.id, 1);
+    assert.equal(
+      (await getDashboardInsightsWithDatabase(database.adapter, household.id))
+        .currentMonthSpend,
+      6.5,
+    );
 
     const report = await getExpenseReportWithDatabase(
       database.adapter,
@@ -130,6 +165,98 @@ test('shopping lists track checked purchases, expenses, and household insights',
 
     await shopping.archiveShoppingList(household.id, listId);
     assert.deepEqual(await shopping.listShoppingLists(household.id), []);
+  } finally {
+    database.close();
+  }
+});
+
+test('checking off a new shopping item creates pantry stock only once', async () => {
+  const database = createTestDatabase();
+  try {
+    await initializeDatabase(database.adapter);
+    let id = 0;
+    const makeId = () => `id-${++id}`;
+    const inventory = createInventoryRepository(database.adapter, makeId);
+    const shopping = createShoppingRepository(database.adapter, makeId);
+    await inventory.provisionLocalHousehold(user, household);
+    const listId = await shopping.createShoppingList(
+      household.id,
+      'Weekly groceries',
+    );
+    await shopping.addShoppingListItem(listId, 'Lemons', 4, undefined, 'pcs');
+    const shoppingItem = (await shopping.listShoppingLists(household.id))[0]
+      ?.items[0];
+    assert.ok(shoppingItem);
+
+    await shopping.setShoppingListItemChecked(
+      household.id,
+      shoppingItem.id,
+      true,
+    );
+    await shopping.setShoppingListItemChecked(
+      household.id,
+      shoppingItem.id,
+      false,
+    );
+    await shopping.setShoppingListItemChecked(
+      household.id,
+      shoppingItem.id,
+      true,
+    );
+
+    const [pantryItem] = await inventory.listInventory(household.id);
+    assert.equal(pantryItem?.name, 'Lemons');
+    assert.equal(pantryItem?.baseUnit, 'pcs');
+    assert.equal(pantryItem?.totalQuantity, 4);
+  } finally {
+    database.close();
+  }
+});
+
+test('shopping items move between active lists but purchased items stay put', async () => {
+  const database = createTestDatabase();
+  try {
+    await initializeDatabase(database.adapter);
+    let id = 0;
+    const makeId = () => `id-${++id}`;
+    const inventory = createInventoryRepository(database.adapter, makeId);
+    const shopping = createShoppingRepository(database.adapter, makeId);
+    await inventory.provisionLocalHousehold(user, household);
+    const firstListId = await shopping.createShoppingList(
+      household.id,
+      'First',
+    );
+    const secondListId = await shopping.createShoppingList(
+      household.id,
+      'Second',
+    );
+    await shopping.addShoppingListItem(firstListId, 'Apples', 3, 1.5, 'pcs');
+    const firstItem = (await shopping.listShoppingLists(household.id)).find(
+      ({ id: listId }) => listId === firstListId,
+    )?.items[0];
+    assert.ok(firstItem);
+
+    await shopping.moveShoppingListItem(
+      household.id,
+      firstItem.id,
+      secondListId,
+    );
+    const lists = await shopping.listShoppingLists(household.id);
+    assert.equal(
+      lists.find(({ id: listId }) => listId === firstListId)?.items.length,
+      0,
+    );
+    const movedItem = lists.find(({ id: listId }) => listId === secondListId)
+      ?.items[0];
+    assert.equal(movedItem?.name, 'Apples');
+    assert.equal(movedItem?.quantity, 3);
+    assert.equal(movedItem?.unitPrice, 1.5);
+
+    await shopping.setShoppingListItemChecked(household.id, firstItem.id, true);
+    await assert.rejects(
+      shopping.moveShoppingListItem(household.id, firstItem.id, firstListId),
+      /purchased items cannot be moved/i,
+    );
   } finally {
     database.close();
   }

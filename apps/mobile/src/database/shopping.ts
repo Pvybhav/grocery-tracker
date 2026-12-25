@@ -1,12 +1,15 @@
 import { withDatabaseTransaction } from './transaction';
 import { LocalDatabaseError } from './errors';
 import type { SqliteDatabase } from './types';
+import { notifyLocalDataChanged } from '../sync/local-change-events';
 
 export interface ShoppingListItem {
   id: string;
   name: string;
   quantity: number;
+  baseUnit: string;
   checked: boolean;
+  stockAdded: boolean;
   unitPrice: number | null;
   checkedAt: string | null;
 }
@@ -27,7 +30,9 @@ interface ShoppingListQueryRow {
   item_id: string | null;
   item_name: string | null;
   quantity: number | null;
+  base_unit: string | null;
   checked: number | null;
+  stock_added: number | null;
   unit_price: number | null;
   checked_at: string | null;
 }
@@ -71,8 +76,8 @@ async function listShoppingListsWithDatabase(
   const rows = await database.getAllAsync<ShoppingListQueryRow>(
     `SELECT l.id AS list_id, l.title, l.created_at AS list_created_at,
             l.updated_at AS list_updated_at,
-            i.id AS item_id, i.name AS item_name, i.quantity, i.checked,
-            i.unit_price, i.checked_at
+            i.id AS item_id, i.name AS item_name, i.quantity, i.base_unit,
+            i.checked, i.stock_added, i.unit_price, i.checked_at
      FROM shopping_lists l
      LEFT JOIN shopping_list_items i ON i.shopping_list_id = l.id
      WHERE l.household_id = ? AND l.status = 'active'
@@ -96,13 +101,17 @@ async function listShoppingListsWithDatabase(
       row.item_id !== null &&
       row.item_name !== null &&
       row.quantity !== null &&
-      row.checked !== null
+      row.base_unit !== null &&
+      row.checked !== null &&
+      row.stock_added !== null
     ) {
       list.items.push({
         id: row.item_id,
         name: row.item_name,
         quantity: row.quantity,
+        baseUnit: row.base_unit,
         checked: row.checked === 1,
+        stockAdded: row.stock_added === 1,
         unitPrice: row.unit_price,
         checkedAt: row.checked_at,
       });
@@ -146,9 +155,11 @@ async function addShoppingListItemWithDatabase(
   name: string,
   quantity: number,
   unitPrice: number | undefined,
+  baseUnit: string,
   makeId: () => string,
 ): Promise<void> {
   const normalizedName = assertText(name, 'Item name', 120);
+  const normalizedUnit = assertText(baseUnit, 'Unit', 32);
   assertQuantity(quantity);
   assertUnitPrice(unitPrice);
   const now = new Date().toISOString();
@@ -162,21 +173,34 @@ async function addShoppingListItemWithDatabase(
       listId,
     );
     if (!list) throw new ShoppingError('Active shopping list was not found');
-    const groceryItem = await database.getFirstAsync<{ id: string }>(
-      `SELECT id FROM grocery_items
+    const groceryItem = await database.getFirstAsync<{
+      id: string;
+      base_unit: string;
+    }>(
+      `SELECT id, base_unit FROM grocery_items
        WHERE household_id = ? AND name = ? COLLATE NOCASE`,
       list.household_id,
       normalizedName,
     );
+    if (
+      groceryItem &&
+      groceryItem.base_unit.toLowerCase() !== normalizedUnit.toLowerCase()
+    ) {
+      throw new ShoppingError(
+        `This item is already tracked in ${groceryItem.base_unit}; use the same unit`,
+      );
+    }
     await database.runAsync(
       `INSERT INTO shopping_list_items
-        (id, shopping_list_id, grocery_item_id, name, quantity, checked, unit_price, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+        (id, shopping_list_id, grocery_item_id, name, quantity, base_unit,
+         checked, stock_added, unit_price, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
       makeId(),
       listId,
       groceryItem?.id ?? null,
       normalizedName,
       quantity,
+      normalizedUnit,
       unitPrice ?? null,
       now,
     );
@@ -193,13 +217,21 @@ async function setShoppingListItemCheckedWithDatabase(
   householdId: string,
   itemId: string,
   checked: boolean,
+  makeId: () => string,
 ): Promise<void> {
   const now = new Date().toISOString();
   await withDatabaseTransaction(database, async () => {
     const item = await database.getFirstAsync<{
       shopping_list_id: string;
+      name: string;
+      quantity: number;
+      base_unit: string;
+      checked: number;
+      stock_added: number;
+      grocery_item_id: string | null;
     }>(
-      `SELECT i.shopping_list_id
+      `SELECT i.shopping_list_id, i.name, i.quantity, i.base_unit,
+              i.checked, i.stock_added, i.grocery_item_id
        FROM shopping_list_items i
        JOIN shopping_lists l ON l.id = i.shopping_list_id
        WHERE i.id = ? AND l.household_id = ? AND l.status = 'active'`,
@@ -207,16 +239,96 @@ async function setShoppingListItemCheckedWithDatabase(
       householdId,
     );
     if (!item) throw new ShoppingError('Shopping list item was not found');
-    const result = await database.runAsync(
-      `UPDATE shopping_list_items
-       SET checked = ?, checked_at = ?
-       WHERE id = ?`,
-      checked ? 1 : 0,
-      checked ? now : null,
-      itemId,
-    );
-    if (result.changes !== 1) {
-      throw new ShoppingError('Shopping list item could not be updated');
+
+    let groceryItemId = item.grocery_item_id;
+    if (checked && item.checked === 0 && item.stock_added === 0) {
+      let groceryItem = groceryItemId
+        ? await database.getFirstAsync<{ id: string; base_unit: string }>(
+            `SELECT id, base_unit FROM grocery_items
+             WHERE id = ? AND household_id = ?`,
+            groceryItemId,
+            householdId,
+          )
+        : null;
+      if (!groceryItem) {
+        groceryItem = await database.getFirstAsync<{
+          id: string;
+          base_unit: string;
+        }>(
+          `SELECT id, base_unit FROM grocery_items
+           WHERE household_id = ? AND name = ? COLLATE NOCASE`,
+          householdId,
+          item.name,
+        );
+        groceryItemId = groceryItem?.id ?? null;
+      }
+      if (
+        groceryItem &&
+        groceryItem.base_unit.toLowerCase() !== item.base_unit.toLowerCase()
+      ) {
+        throw new ShoppingError(
+          `${item.name} is tracked in ${groceryItem.base_unit}; update the shopping unit before marking it purchased`,
+        );
+      }
+      if (!groceryItem) {
+        groceryItemId = makeId();
+        await database.runAsync(
+          `INSERT INTO grocery_items
+            (id, household_id, name, category, base_unit,
+             low_stock_threshold, created_at, updated_at)
+           VALUES (?, ?, ?, NULL, ?, 0, ?, ?)`,
+          groceryItemId,
+          householdId,
+          item.name,
+          item.base_unit,
+          now,
+          now,
+        );
+      }
+      const batchId = makeId();
+      await database.runAsync(
+        `INSERT INTO inventory_batches
+          (id, grocery_item_id, quantity, expires_at, storage_location, created_at)
+         VALUES (?, ?, ?, NULL, NULL, ?)`,
+        batchId,
+        groceryItemId,
+        item.quantity,
+        now,
+      );
+      await database.runAsync(
+        `INSERT INTO stock_transactions
+          (id, household_id, grocery_item_id, batch_id, change_amount, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, 'restock', ?)`,
+        makeId(),
+        householdId,
+        groceryItemId,
+        batchId,
+        item.quantity,
+        now,
+      );
+      const result = await database.runAsync(
+        `UPDATE shopping_list_items
+         SET checked = 1, checked_at = ?, grocery_item_id = ?, stock_added = 1
+         WHERE id = ?`,
+        now,
+        groceryItemId,
+        itemId,
+      );
+      if (result.changes !== 1) {
+        throw new ShoppingError('Shopping list item could not be updated');
+      }
+    } else {
+      const result = await database.runAsync(
+        `UPDATE shopping_list_items
+         SET checked = ?, checked_at = ?
+         WHERE id = ?`,
+        checked ? 1 : 0,
+        checked ? now : null,
+        itemId,
+      );
+      if (result.changes !== 1) {
+        throw new ShoppingError('Shopping list item could not be updated');
+      }
     }
     await database.runAsync(
       'UPDATE shopping_lists SET updated_at = ? WHERE id = ?',
@@ -256,6 +368,67 @@ async function removeShoppingListItemWithDatabase(
   });
 }
 
+async function moveShoppingListItemWithDatabase(
+  database: SqliteDatabase,
+  householdId: string,
+  itemId: string,
+  destinationListId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await withDatabaseTransaction(database, async () => {
+    const item = await database.getFirstAsync<{
+      shopping_list_id: string;
+      checked: number;
+      stock_added: number;
+    }>(
+      `SELECT i.shopping_list_id, i.checked, i.stock_added
+       FROM shopping_list_items i
+       JOIN shopping_lists l ON l.id = i.shopping_list_id
+       WHERE i.id = ? AND l.household_id = ? AND l.status = 'active'`,
+      itemId,
+      householdId,
+    );
+    if (!item) throw new ShoppingError('Shopping list item was not found');
+    if (item.checked === 1 || item.stock_added === 1) {
+      throw new ShoppingError(
+        'Purchased items cannot be moved between shopping lists',
+      );
+    }
+    if (item.shopping_list_id === destinationListId) {
+      throw new ShoppingError('Choose a different shopping list');
+    }
+
+    const destination = await database.getFirstAsync<{ id: string }>(
+      `SELECT id FROM shopping_lists
+       WHERE id = ? AND household_id = ? AND status = 'active'`,
+      destinationListId,
+      householdId,
+    );
+    if (!destination) {
+      throw new ShoppingError('Destination shopping list was not found');
+    }
+
+    const updated = await database.runAsync(
+      `UPDATE shopping_list_items SET shopping_list_id = ?
+       WHERE id = ? AND shopping_list_id = ?`,
+      destinationListId,
+      itemId,
+      item.shopping_list_id,
+    );
+    if (updated.changes !== 1) {
+      throw new ShoppingError(
+        'Shopping list item changed before it could be moved',
+      );
+    }
+    await database.runAsync(
+      'UPDATE shopping_lists SET updated_at = ? WHERE id IN (?, ?)',
+      now,
+      item.shopping_list_id,
+      destinationListId,
+    );
+  });
+}
+
 async function archiveShoppingListWithDatabase(
   database: SqliteDatabase,
   householdId: string,
@@ -288,6 +461,7 @@ export function createShoppingRepository(
       name: string,
       quantity: number,
       unitPrice?: number,
+      baseUnit = 'pcs',
     ) =>
       addShoppingListItemWithDatabase(
         database,
@@ -295,6 +469,7 @@ export function createShoppingRepository(
         name,
         quantity,
         unitPrice,
+        baseUnit,
         makeId,
       ),
     setShoppingListItemChecked: (
@@ -307,9 +482,21 @@ export function createShoppingRepository(
         householdId,
         itemId,
         checked,
+        makeId,
       ),
     removeShoppingListItem: (householdId: string, itemId: string) =>
       removeShoppingListItemWithDatabase(database, householdId, itemId),
+    moveShoppingListItem: (
+      householdId: string,
+      itemId: string,
+      destinationListId: string,
+    ) =>
+      moveShoppingListItemWithDatabase(
+        database,
+        householdId,
+        itemId,
+        destinationListId,
+      ),
     archiveShoppingList: (householdId: string, listId: string) =>
       archiveShoppingListWithDatabase(database, householdId, listId),
   };
@@ -333,7 +520,11 @@ export async function createShoppingList(
   householdId: string,
   title: string,
 ): Promise<string> {
-  return (await getRepository()).createShoppingList(householdId, title);
+  const id = await (
+    await getRepository()
+  ).createShoppingList(householdId, title);
+  notifyLocalDataChanged();
+  return id;
 }
 
 export async function addShoppingListItem(
@@ -341,10 +532,12 @@ export async function addShoppingListItem(
   name: string,
   quantity: number,
   unitPrice?: number,
+  baseUnit = 'pcs',
 ): Promise<void> {
   await (
     await getRepository()
-  ).addShoppingListItem(listId, name, quantity, unitPrice);
+  ).addShoppingListItem(listId, name, quantity, unitPrice, baseUnit);
+  notifyLocalDataChanged();
 }
 
 export async function setShoppingListItemChecked(
@@ -355,6 +548,7 @@ export async function setShoppingListItemChecked(
   await (
     await getRepository()
   ).setShoppingListItemChecked(householdId, itemId, checked);
+  notifyLocalDataChanged();
 }
 
 export async function removeShoppingListItem(
@@ -362,6 +556,18 @@ export async function removeShoppingListItem(
   itemId: string,
 ): Promise<void> {
   await (await getRepository()).removeShoppingListItem(householdId, itemId);
+  notifyLocalDataChanged();
+}
+
+export async function moveShoppingListItem(
+  householdId: string,
+  itemId: string,
+  destinationListId: string,
+): Promise<void> {
+  await (
+    await getRepository()
+  ).moveShoppingListItem(householdId, itemId, destinationListId);
+  notifyLocalDataChanged();
 }
 
 export async function archiveShoppingList(
@@ -369,4 +575,5 @@ export async function archiveShoppingList(
   listId: string,
 ): Promise<void> {
   await (await getRepository()).archiveShoppingList(householdId, listId);
+  notifyLocalDataChanged();
 }
