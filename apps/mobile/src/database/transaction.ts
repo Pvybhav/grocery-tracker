@@ -37,3 +37,24 @@ export async function withDatabaseTransaction<T>(
     release();
   }
 }
+
+export async function nextStockTransactionTimestamp(
+  database: SqliteDatabase,
+  householdId: string,
+  candidate = new Date().toISOString(),
+): Promise<string> {
+  const latest = await database.getFirstAsync<{ created_at: string | null }>(
+    `SELECT MAX(created_at) AS created_at
+     FROM stock_transactions WHERE household_id = ?`,
+    householdId,
+  );
+  if (!latest?.created_at || latest.created_at < candidate) return candidate;
+
+  const latestTime = Date.parse(latest.created_at);
+  if (!Number.isFinite(latestTime)) {
+    throw new LocalDatabaseError(
+      'The latest stock transaction has an invalid timestamp',
+    );
+  }
+  return new Date(latestTime + 1).toISOString();
+}

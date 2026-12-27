@@ -23,7 +23,7 @@ const tourSteps = [
   {
     title: 'Plan and record shopping',
     description:
-      'Add items with a required unit price. When you mark one purchased, its quantity is added to Pantry; you can add an optional expiry date and choose whether to update the saved pantry price.',
+      'Add items with an optional unit price. Enter a price when marking an item purchased; its quantity is added to Pantry. You can also add an optional expiry date and choose whether to update the saved pantry price.',
   },
   {
     title: 'Reminders and preferences',

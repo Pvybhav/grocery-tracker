@@ -139,7 +139,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
     await shopping.setShoppingListItemChecked(household.id, item.id, true);
     assert.equal(
       (await inventory.listInventory(household.id))[0]?.totalQuantity,
-      3,
+      5,
     );
     assert.equal(
       (await inventory.listInventory(household.id))[0]?.currentUnitPrice,
@@ -187,7 +187,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
   }
 });
 
-test('checking off a new shopping item creates pantry stock only once', async () => {
+test('checking an item again after unchecking adds its quantity to pantry stock', async () => {
   const database = createTestDatabase();
   try {
     await initializeDatabase(database.adapter);
@@ -210,6 +210,9 @@ test('checking off a new shopping item creates pantry stock only once', async ()
       shoppingItem.id,
       true,
     );
+    const firstPurchaseAt = (await shopping.listShoppingLists(household.id))[0]
+      ?.items[0]?.checkedAt;
+    assert.ok(firstPurchaseAt);
     await shopping.setShoppingListItemChecked(
       household.id,
       shoppingItem.id,
@@ -220,11 +223,29 @@ test('checking off a new shopping item creates pantry stock only once', async ()
       shoppingItem.id,
       true,
     );
+    const secondPurchaseAt = (await shopping.listShoppingLists(household.id))[0]
+      ?.items[0]?.checkedAt;
+    assert.ok(secondPurchaseAt);
+    assert.ok(Date.parse(secondPurchaseAt) > Date.parse(firstPurchaseAt));
 
     const [pantryItem] = await inventory.listInventory(household.id);
     assert.equal(pantryItem?.name, 'Lemons');
     assert.equal(pantryItem?.baseUnit, 'pcs');
-    assert.equal(pantryItem?.totalQuantity, 4);
+    assert.equal(pantryItem?.totalQuantity, 8);
+
+    const [latestPurchase] = await inventory.listStockTransactions(
+      household.id,
+    );
+    assert.ok(latestPurchase);
+    await inventory.undoStockTransaction(household.id, latestPurchase.id);
+    assert.equal(
+      (await inventory.listInventory(household.id))[0]?.totalQuantity,
+      4,
+    );
+    const reopenedItem = (await shopping.listShoppingLists(household.id))[0]
+      ?.items[0];
+    assert.equal(reopenedItem?.checked, false);
+    assert.equal(reopenedItem?.stockAdded, false);
   } finally {
     database.close();
   }
@@ -241,22 +262,19 @@ test('purchases require a price and only replace the saved pantry price by choic
     await inventory.provisionLocalHousehold(user, household);
     const listId = await shopping.createShoppingList(household.id, 'Weekly');
     await shopping.addShoppingListItem(listId, 'Oats', 1, 1.5, 'kg');
-    await shopping.addShoppingListItem(listId, 'Oats', 1, 2.5, 'kg');
+    await shopping.addShoppingListItem(listId, 'Oats', 1, undefined, 'kg');
     const [list] = await shopping.listShoppingLists(household.id);
     const firstItem = list?.items[0];
     const secondItem = list?.items[1];
     assert.ok(firstItem);
     assert.ok(secondItem);
+    assert.equal(secondItem.unitPrice, null);
 
     await shopping.setShoppingListItemChecked(
       household.id,
       firstItem.id,
       true,
       { updateCurrentPrice: true },
-    );
-    await database.adapter.runAsync(
-      'UPDATE shopping_list_items SET unit_price = NULL WHERE id = ?',
-      secondItem.id,
     );
     await assert.rejects(
       shopping.setShoppingListItemChecked(household.id, secondItem.id, true),
@@ -355,8 +373,12 @@ test('shopping repositories reject invalid input and cross-household item update
       shopping.addShoppingListItem(listId, 'Milk', 1, Number.NaN),
       ShoppingError,
     );
+    await shopping.addShoppingListItem(listId, 'Milk', 1);
+    const shoppingItem = (await shopping.listShoppingLists(household.id))[0]
+      ?.items[0];
+    assert.equal(shoppingItem?.unitPrice, null);
     await shopping.addShoppingListItem(listId, 'Milk', 1, 0);
-    const item = (await shopping.listShoppingLists(household.id))[0]?.items[0];
+    const item = (await shopping.listShoppingLists(household.id))[0]?.items[1];
     assert.ok(item);
     await assert.rejects(
       shopping.setShoppingListItemChecked('another-household', item.id, true),

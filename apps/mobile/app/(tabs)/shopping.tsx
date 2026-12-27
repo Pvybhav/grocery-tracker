@@ -95,9 +95,8 @@ export default function ShoppingScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasValidUnitPrice =
-    unitPrice.trim().length > 0 &&
-    Number.isFinite(Number(unitPrice)) &&
-    Number(unitPrice) >= 0;
+    !unitPrice.trim() ||
+    (Number.isFinite(Number(unitPrice)) && Number(unitPrice) >= 0);
   const selectedList = useMemo(
     () => lists.find((list) => list.id === selectedListId) ?? lists[0],
     [lists, selectedListId],
@@ -180,7 +179,9 @@ export default function ShoppingScreen() {
   const addItem = () => {
     if (!selectedList) return;
     if (!hasValidUnitPrice) {
-      setError('Enter a unit price of zero or greater.');
+      setError(
+        'Enter a valid unit price of zero or greater, or leave it blank.',
+      );
       return;
     }
     void runAction(async () => {
@@ -188,7 +189,7 @@ export default function ShoppingScreen() {
         selectedList.id,
         itemName,
         Number(quantity),
-        Number(unitPrice),
+        unitPrice.trim() ? Number(unitPrice) : undefined,
         baseUnit,
       );
       setItemName('');
@@ -234,7 +235,7 @@ export default function ShoppingScreen() {
       <SectionHeading
         eyebrow="PLAN AHEAD"
         title="Shopping"
-        subtitle="Add items with a unit price. When you mark one purchased, its quantity is added to Pantry stock."
+        subtitle="Add items with an optional unit price. Enter a price when you mark one purchased to add its quantity to Pantry stock."
       />
 
       {!loading && lists.length > 0 ? (
@@ -352,21 +353,28 @@ export default function ShoppingScreen() {
                   </View>
                 </View>
                 <Field
-                  label="Unit price (required)"
+                  label="Unit price (optional)"
                   value={unitPrice}
                   onChangeText={setUnitPrice}
                   placeholder="0.00"
                   keyboardType="decimal-pad"
                 />
                 <Text className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  Enter the price per unit. You can enter 0 for a free item.
+                  Leave blank to add the price when you mark the item purchased.
+                  You can enter 0 for a free item.
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={saving || !itemName.trim() || !hasValidUnitPrice}
+                  disabled={
+                    saving ||
+                    !itemName.trim() ||
+                    (!!unitPrice.trim() && !hasValidUnitPrice)
+                  }
                   onPress={addItem}
                   className={`mt-4 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
-                    saving || !itemName.trim() || !hasValidUnitPrice
+                    saving ||
+                    !itemName.trim() ||
+                    (!!unitPrice.trim() && !hasValidUnitPrice)
                       ? 'opacity-50'
                       : ''
                   }`}

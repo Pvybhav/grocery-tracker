@@ -1,4 +1,7 @@
-import { withDatabaseTransaction } from './transaction';
+import {
+  nextStockTransactionTimestamp,
+  withDatabaseTransaction,
+} from './transaction';
 import { LocalDatabaseError } from './errors';
 import type { SqliteDatabase } from './types';
 import { notifyLocalDataChanged } from '../sync/local-change-events';
@@ -188,14 +191,14 @@ async function addShoppingListItemWithDatabase(
   listId: string,
   name: string,
   quantity: number,
-  unitPrice: number,
+  unitPrice: number | undefined,
   baseUnit: string,
   makeId: () => string,
 ): Promise<void> {
   const normalizedName = assertText(name, 'Item name', 120);
   const normalizedUnit = assertText(baseUnit, 'Unit', 32);
   assertQuantity(quantity);
-  assertUnitPrice(unitPrice);
+  if (unitPrice !== undefined) assertUnitPrice(unitPrice);
   const now = new Date().toISOString();
   await withDatabaseTransaction(database, async () => {
     const list = await database.getFirstAsync<{
@@ -235,7 +238,7 @@ async function addShoppingListItemWithDatabase(
       normalizedName,
       quantity,
       normalizedUnit,
-      unitPrice,
+      unitPrice ?? null,
       now,
     );
     await database.runAsync(
@@ -254,7 +257,7 @@ async function setShoppingListItemCheckedWithDatabase(
   options: PurchaseOptions,
   makeId: () => string,
 ): Promise<void> {
-  const now = new Date().toISOString();
+  let now = new Date().toISOString();
   const expiresAt = normalizeExpiration(options.expiresAt);
   await withDatabaseTransaction(database, async () => {
     const item = await database.getFirstAsync<{
@@ -278,7 +281,7 @@ async function setShoppingListItemCheckedWithDatabase(
     if (!item) throw new ShoppingError('Shopping list item was not found');
 
     let groceryItemId = item.grocery_item_id;
-    if (checked && item.checked === 0 && item.stock_added === 0) {
+    if (checked && item.checked === 0) {
       const purchasePrice = options.unitPrice ?? item.unit_price;
       if (purchasePrice === null || purchasePrice === undefined) {
         throw new ShoppingError(
@@ -330,6 +333,7 @@ async function setShoppingListItemCheckedWithDatabase(
           now,
         );
       }
+      now = await nextStockTransactionTimestamp(database, householdId, now);
       const batchId = makeId();
       await database.runAsync(
         `INSERT INTO inventory_batches
@@ -376,13 +380,11 @@ async function setShoppingListItemCheckedWithDatabase(
           householdId,
         );
       }
-    } else {
+    } else if (!checked && item.checked === 1) {
       const result = await database.runAsync(
         `UPDATE shopping_list_items
-         SET checked = ?, checked_at = ?
-         WHERE id = ?`,
-        checked ? 1 : 0,
-        checked ? now : null,
+         SET checked = 0, stock_added = 0, checked_at = NULL
+         WHERE id = ? AND checked = 1`,
         itemId,
       );
       if (result.changes !== 1) {
@@ -519,7 +521,7 @@ export function createShoppingRepository(
       listId: string,
       name: string,
       quantity: number,
-      unitPrice: number,
+      unitPrice?: number,
       baseUnit = 'pcs',
     ) =>
       addShoppingListItemWithDatabase(
@@ -592,7 +594,7 @@ export async function addShoppingListItem(
   listId: string,
   name: string,
   quantity: number,
-  unitPrice: number,
+  unitPrice?: number,
   baseUnit = 'pcs',
 ): Promise<void> {
   await (

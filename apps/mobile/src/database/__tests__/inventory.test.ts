@@ -343,6 +343,7 @@ test('saved pantry items can be edited and restocked without duplicating them', 
       category: 'Breakfast',
       baseUnit: 'g',
       quantity: 800,
+      unitPrice: 2.5,
       lowStockThreshold: 500,
     });
 
@@ -350,6 +351,17 @@ test('saved pantry items can be edited and restocked without duplicating them', 
     assert.equal(restockedItem?.name, 'Oats');
     assert.equal(restockedItem?.baseUnit, 'g');
     assert.equal(restockedItem?.totalQuantity, 800);
+    assert.equal(restockedItem?.currentUnitPrice, 2.5);
+    await inventory.addStock({
+      householdId: household.id,
+      name: 'Oats',
+      baseUnit: 'g',
+      quantity: 1,
+      unitPrice: 3.25,
+    });
+    const [stockedUpItem] = await inventory.listInventory(household.id);
+    assert.equal(stockedUpItem?.totalQuantity, 801);
+    assert.equal(stockedUpItem?.currentUnitPrice, 3.25);
     await assert.rejects(
       inventory.updateInventoryItem(household.id, savedItem.id, {
         name: 'Oats',

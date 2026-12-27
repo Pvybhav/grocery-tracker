@@ -15,14 +15,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   }
 
   const plugins = [...(config.plugins ?? [])];
-  if (iosClientIdPrefix) {
-    plugins.push([
-      'react-native-nitro-google-signin',
-      {
-        iosUrlScheme: `com.googleusercontent.apps.${iosClientIdPrefix}`,
-      },
-    ]);
-  }
+  plugins.push(
+    iosClientIdPrefix
+      ? [
+          'react-native-nitro-google-signin',
+          {
+            iosUrlScheme: `com.googleusercontent.apps.${iosClientIdPrefix}`,
+          },
+        ]
+      : 'react-native-nitro-google-signin',
+  );
 
   return {
     ...config,

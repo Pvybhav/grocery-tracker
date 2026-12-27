@@ -98,8 +98,13 @@ export default function PantryItemsScreen() {
   const [editThreshold, setEditThreshold] = useState('0');
   const [restockingItemId, setRestockingItemId] = useState<string | null>(null);
   const [restockQuantity, setRestockQuantity] = useState('1');
+  const [restockUnitPrice, setRestockUnitPrice] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [storageLocation, setStorageLocation] = useState('');
+  const hasValidRestockPrice =
+    !restockUnitPrice.trim() ||
+    (Number.isFinite(Number(restockUnitPrice)) &&
+      Number(restockUnitPrice) >= 0);
 
   const reload = useCallback(async () => {
     if (!household) return;
@@ -256,6 +261,9 @@ export default function PantryItemsScreen() {
   const beginRestocking = (item: InventoryItem) => {
     setRestockingItemId(item.id);
     setRestockQuantity('1');
+    setRestockUnitPrice(
+      item.currentUnitPrice === null ? '' : String(item.currentUnitPrice),
+    );
     setExpiresAt('');
     setStorageLocation('');
     setEditingItemId(null);
@@ -273,6 +281,9 @@ export default function PantryItemsScreen() {
         baseUnit: item.baseUnit,
         lowStockThreshold: item.lowStockThreshold,
         quantity: Number(restockQuantity),
+        ...(restockUnitPrice.trim()
+          ? { unitPrice: Number(restockUnitPrice) }
+          : {}),
         expiresAt,
         storageLocation,
       });
@@ -604,6 +615,17 @@ export default function PantryItemsScreen() {
                       placeholder="1"
                       keyboardType="decimal-pad"
                     />
+                    <Field
+                      label="Unit price (optional)"
+                      value={restockUnitPrice}
+                      onChangeText={setRestockUnitPrice}
+                      placeholder="0.00"
+                      keyboardType="decimal-pad"
+                    />
+                    <Text className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                      Enter the new price per unit to update the saved pantry
+                      price, or leave it blank to keep the current price.
+                    </Text>
                     <DatePickerField
                       label="Expiration date (optional)"
                       value={expiresAt}
@@ -617,10 +639,18 @@ export default function PantryItemsScreen() {
                     />
                     <Pressable
                       accessibilityRole="button"
-                      disabled={saving || !restockQuantity.trim()}
+                      disabled={
+                        saving ||
+                        !restockQuantity.trim() ||
+                        (!!restockUnitPrice.trim() && !hasValidRestockPrice)
+                      }
                       onPress={() => saveRestock(item)}
                       className={`mt-5 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
-                        saving || !restockQuantity.trim() ? 'opacity-50' : ''
+                        saving ||
+                        !restockQuantity.trim() ||
+                        (!!restockUnitPrice.trim() && !hasValidRestockPrice)
+                          ? 'opacity-50'
+                          : ''
                       }`}
                     >
                       <Text className="font-semibold text-white">

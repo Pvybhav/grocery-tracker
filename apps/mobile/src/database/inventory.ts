@@ -1,5 +1,8 @@
 import type { HouseholdMembership, User } from '@grocery/shared';
-import { withDatabaseTransaction } from './transaction';
+import {
+  nextStockTransactionTimestamp,
+  withDatabaseTransaction,
+} from './transaction';
 import type { SqliteDatabase } from './types';
 import { LocalDatabaseError } from './errors';
 import { notifyLocalDataChanged } from '../sync/local-change-events';
@@ -56,6 +59,7 @@ export interface AddStockInput {
   category?: string;
   baseUnit: string;
   quantity: number;
+  unitPrice?: number;
   lowStockThreshold?: number;
   expiresAt?: string;
   storageLocation?: string;
@@ -387,13 +391,19 @@ async function addStockWithDatabase(
   const expiresAt = normalizeExpiration(input.expiresAt);
   assertQuantity(input.quantity);
   if (
+    input.unitPrice !== undefined &&
+    (!Number.isFinite(input.unitPrice) || input.unitPrice < 0)
+  ) {
+    throw new InventoryError('Unit price must be zero or greater');
+  }
+  if (
     input.lowStockThreshold !== undefined &&
     (!Number.isFinite(input.lowStockThreshold) || input.lowStockThreshold < 0)
   ) {
     throw new InventoryError('Low-stock threshold cannot be negative');
   }
 
-  const createdAt = new Date().toISOString();
+  let createdAt = new Date().toISOString();
   await withDatabaseTransaction(database, async () => {
     const household = await database.getFirstAsync<{ id: string }>(
       'SELECT id FROM households WHERE id = ?',
@@ -401,6 +411,11 @@ async function addStockWithDatabase(
     );
     if (!household)
       throw new InventoryError('Household is not available in local storage');
+    createdAt = await nextStockTransactionTimestamp(
+      database,
+      input.householdId,
+      createdAt,
+    );
 
     let item = await database.getFirstAsync<{
       id: string;
@@ -425,23 +440,31 @@ async function addStockWithDatabase(
       };
       await database.runAsync(
         `INSERT INTO grocery_items
-          (id, household_id, name, category, base_unit, low_stock_threshold, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, household_id, name, category, base_unit, low_stock_threshold,
+           current_unit_price, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         item.id,
         input.householdId,
         name,
         category,
         baseUnit,
         item.low_stock_threshold,
+        input.unitPrice ?? null,
         createdAt,
         createdAt,
       );
-    } else if (input.lowStockThreshold !== undefined) {
+    } else if (
+      input.lowStockThreshold !== undefined ||
+      input.unitPrice !== undefined
+    ) {
       await database.runAsync(
         `UPDATE grocery_items
-         SET low_stock_threshold = ?, updated_at = ?
+         SET low_stock_threshold = COALESCE(?, low_stock_threshold),
+             current_unit_price = COALESCE(?, current_unit_price),
+             updated_at = ?
          WHERE id = ?`,
-        input.lowStockThreshold,
+        input.lowStockThreshold ?? null,
+        input.unitPrice ?? null,
         createdAt,
         item.id,
       );
@@ -481,7 +504,7 @@ async function consumeStockWithDatabase(
   makeId: () => string,
 ): Promise<StockConsumptionResult> {
   assertQuantity(quantity);
-  const createdAt = new Date().toISOString();
+  let createdAt = new Date().toISOString();
   let consumption: StockConsumptionResult | undefined;
 
   await withDatabaseTransaction(database, async () => {
@@ -501,6 +524,11 @@ async function consumeStockWithDatabase(
       householdId,
     );
     if (!batch) throw new InventoryError('Inventory batch was not found');
+    createdAt = await nextStockTransactionTimestamp(
+      database,
+      householdId,
+      createdAt,
+    );
     if (batch.quantity < quantity) {
       throw new InventoryError('There is not enough stock in this batch');
     }
@@ -762,12 +790,17 @@ async function undoStockTransactionWithDatabase(
 
       const purchasedItem = purchasedItems[0];
       if (purchasedItem) {
-        await database.runAsync(
+        const shoppingItemUpdate = await database.runAsync(
           `UPDATE shopping_list_items
            SET checked = 0, stock_added = 0, checked_at = NULL
            WHERE id = ? AND checked = 1 AND stock_added = 1`,
           purchasedItem.id,
         );
+        if (shoppingItemUpdate.changes !== 1) {
+          throw new InventoryError(
+            'The purchased shopping item changed before this undo; refresh and try again',
+          );
+        }
         await database.runAsync(
           'UPDATE shopping_lists SET updated_at = ? WHERE id = ?',
           new Date().toISOString(),

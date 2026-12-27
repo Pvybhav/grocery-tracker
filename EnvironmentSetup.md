@@ -24,6 +24,8 @@ For Google sign-in, set the matching `EXPO_PUBLIC_GOOGLE_*_CLIENT_ID` values in 
 
 For EAS cloud builds, add `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` and `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` to the Expo project's `preview` environment variables (and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` when building the iOS preview). The ignored local `.env` file is not uploaded to EAS. These OAuth client IDs are public identifiers, not secrets. The Android sign-in button is only shown when the Web client ID is present in the app bundle. The mobile preview build profile explicitly uses the EAS `preview` environment.
 
+Google sign-in uses a native module and is not available in Expo Go; install a rebuilt EAS preview or development build after changing the client IDs or native configuration. The app config includes the sign-in config plugin for Android builds even when no iOS client ID is configured.
+
 Household invitations are created by an owner or admin and expire after seven days. The app creates a one-time invitation code to share with the invited person. The recipient signs in with the invited email address and redeems the code in the app. Email delivery is not configured in this project.
 
 Expiry reminders use Expo local notifications. Rebuild the native iOS/Android app after adding or changing the `expo-notifications` config plugin. The app requests notification permission only when the user enables reminders.
