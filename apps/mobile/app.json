@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Grocery Tracker",
-    "slug": "grocery-tracker",
+    "slug": "smart-grocery-pantry-manager",
     "scheme": "grocerytracker",
     "icon": "./assets/icon.png",
     "version": "1.0.0",

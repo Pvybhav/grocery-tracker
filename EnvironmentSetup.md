@@ -22,6 +22,8 @@ Copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `EXPO_PUBLIC_API_U
 
 For Google sign-in, set the matching `EXPO_PUBLIC_GOOGLE_*_CLIENT_ID` values in the mobile environment and configure `GOOGLE_CLIENT_ID` on the server with the accepted client ID(s). Android sign-in uses the Web client ID with Credential Manager; the Android OAuth client must also match the app package name and signing certificate SHA-1 in Google Cloud. Apple sign-in requires the Apple capability enabled for the app identifier and `APPLE_CLIENT_ID` set on the server. Provider tokens are verified by the API; no provider secret belongs in the mobile app.
 
+For EAS cloud builds, add `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` and `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` to the Expo project's `preview` environment variables (and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` when building the iOS preview). The ignored local `.env` file is not uploaded to EAS. These OAuth client IDs are public identifiers, not secrets. The Android sign-in button is only shown when the Web client ID is present in the app bundle. The mobile preview build profile explicitly uses the EAS `preview` environment.
+
 Household invitations are created by an owner or admin and expire after seven days. The app creates a one-time invitation code to share with the invited person. The recipient signs in with the invited email address and redeems the code in the app. Email delivery is not configured in this project.
 
 Expiry reminders use Expo local notifications. Rebuild the native iOS/Android app after adding or changing the `expo-notifications` config plugin. The app requests notification permission only when the user enables reminders.

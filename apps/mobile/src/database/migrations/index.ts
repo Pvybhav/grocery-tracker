@@ -508,6 +508,47 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 9,
+    sql: `
+      ALTER TABLE grocery_items ADD COLUMN current_unit_price REAL
+        CHECK (current_unit_price IS NULL OR current_unit_price >= 0);
+
+      DROP TRIGGER outbox_grocery_items_insert;
+      DROP TRIGGER outbox_grocery_items_update;
+
+      CREATE TRIGGER outbox_grocery_items_insert AFTER INSERT ON grocery_items
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'grocery_item', NEW.id, 'upsert',
+          json_object('id', NEW.id, 'household_id', NEW.household_id, 'name', NEW.name,
+            'category', NEW.category, 'base_unit', NEW.base_unit,
+            'low_stock_threshold', NEW.low_stock_threshold,
+            'current_unit_price', NEW.current_unit_price,
+            'created_at', NEW.created_at, 'updated_at', NEW.updated_at),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'grocery_item' AND entity_id = NEW.id), 0)
+        );
+      END;
+      CREATE TRIGGER outbox_grocery_items_update AFTER UPDATE ON grocery_items
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'grocery_item', NEW.id, 'upsert',
+          json_object('id', NEW.id, 'household_id', NEW.household_id, 'name', NEW.name,
+            'category', NEW.category, 'base_unit', NEW.base_unit,
+            'low_stock_threshold', NEW.low_stock_threshold,
+            'current_unit_price', NEW.current_unit_price,
+            'created_at', NEW.created_at, 'updated_at', NEW.updated_at),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'grocery_item' AND entity_id = NEW.id), 0)
+        );
+      END;
+    `,
+  },
 ];
 
 export const latestSchemaVersion = migrations.at(-1)?.version ?? 0;

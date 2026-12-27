@@ -14,6 +14,7 @@ import { NotificationLifecycle } from '../src/notifications/NotificationLifecycl
 import { SyncLifecycle } from '../src/sync/SyncLifecycle';
 import { ThemePreferenceProvider } from '../src/theme/ThemePreferenceProvider';
 import { HealthCheckLifecycle } from '../src/api/HealthCheckLifecycle';
+import { AppTour } from '../src/components/AppTour';
 import { StartupSplash } from '../src/components/StartupSplash';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
@@ -69,6 +70,7 @@ export default function RootLayout() {
               {showStartupSplash ? (
                 <StartupSplash onFinish={finishStartupSplash} />
               ) : null}
+              {isLaidOut && !showStartupSplash ? <AppTour /> : null}
             </View>
           </AuthProvider>
         </Provider>

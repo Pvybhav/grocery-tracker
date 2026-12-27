@@ -172,14 +172,16 @@ async function applyRemoteChange(
     case 'grocery_item':
       await database.runAsync(
         `INSERT INTO grocery_items
-          (id, household_id, name, category, base_unit, low_stock_threshold, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (id, household_id, name, category, base_unit, low_stock_threshold,
+           current_unit_price, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            household_id = excluded.household_id,
            name = excluded.name,
            category = excluded.category,
            base_unit = excluded.base_unit,
            low_stock_threshold = excluded.low_stock_threshold,
+           current_unit_price = excluded.current_unit_price,
            updated_at = excluded.updated_at`,
         change.entityId,
         householdId,
@@ -187,6 +189,7 @@ async function applyRemoteChange(
         nullableString(payload, 'category'),
         requiredString(payload, 'base_unit'),
         requiredNumber(payload, 'low_stock_threshold'),
+        nullableNumber(payload, 'current_unit_price'),
         requiredString(payload, 'created_at'),
         requiredString(payload, 'updated_at'),
       );

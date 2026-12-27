@@ -25,6 +25,8 @@ The API currently has no email delivery provider. Household invitations are shar
 
 The `apps/mobile/eas.json` profiles build internal development clients, preview artifacts, and production store artifacts. The Android production artifact is an Android App Bundle; the iOS production artifact is an App Store IPA.
 
+The mobile package builds `packages/shared` during installation so its compiled entry point is available to Metro on EAS Build. Run EAS commands from `apps/mobile`, not the repository root, to use the mobile app's Expo and EAS configuration.
+
 From `apps/mobile`:
 
 ```sh

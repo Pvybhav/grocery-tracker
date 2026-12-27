@@ -36,6 +36,7 @@ export interface GroceryItemRow {
   name: string;
   category: string | null;
   base_unit: string;
+  current_unit_price: number | null;
   created_at: string;
   updated_at: string;
 }

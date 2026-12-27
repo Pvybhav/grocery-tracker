@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +7,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Card } from '../../src/components/Card';
 import { Screen } from '../../src/components/Screen';
 import { SectionHeading } from '../../src/components/SectionHeading';
@@ -72,41 +72,42 @@ export default function InventoryScreen() {
     setActivity(currentActivity);
   }, [household]);
 
-  useEffect(() => {
-    let active = true;
-    async function prepare() {
-      if (!user || !household) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      setError(null);
-      try {
-        const [currentItems, currentActivity] = await Promise.all([
-          listInventory(household.id),
-          listStockTransactions(household.id),
-        ]);
-        if (active) {
-          setItems(currentItems);
-          setActivity(currentActivity);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      async function refresh() {
+        if (!user || !household) {
+          setLoading(false);
+          return;
         }
-      } catch (loadError) {
-        if (active) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'Unable to load pantry inventory.',
-          );
+        setError(null);
+        try {
+          const [currentItems, currentActivity] = await Promise.all([
+            listInventory(household.id),
+            listStockTransactions(household.id),
+          ]);
+          if (active) {
+            setItems(currentItems);
+            setActivity(currentActivity);
+          }
+        } catch (loadError) {
+          if (active) {
+            setError(
+              loadError instanceof Error
+                ? loadError.message
+                : 'Unable to load pantry inventory.',
+            );
+          }
+        } finally {
+          if (active) setLoading(false);
         }
-      } finally {
-        if (active) setLoading(false);
       }
-    }
-    void prepare();
-    return () => {
-      active = false;
-    };
-  }, [household, user]);
+      void refresh();
+      return () => {
+        active = false;
+      };
+    }, [household, user]),
+  );
 
   const runInventoryAction = async (action: () => Promise<void>) => {
     setSaving(true);

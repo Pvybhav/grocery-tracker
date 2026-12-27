@@ -62,6 +62,10 @@ function formatQuantity(value: number): string {
     : String(Number(value.toFixed(3)));
 }
 
+function formatAmount(value: number): string {
+  return Number(value.toFixed(2)).toLocaleString();
+}
+
 function normalizeSearchText(value: string): string {
   return value
     .normalize('NFD')
@@ -96,7 +100,6 @@ export default function PantryItemsScreen() {
   const [restockQuantity, setRestockQuantity] = useState('1');
   const [expiresAt, setExpiresAt] = useState('');
   const [storageLocation, setStorageLocation] = useState('');
-  const [showBatchDetails, setShowBatchDetails] = useState(false);
 
   const reload = useCallback(async () => {
     if (!household) return;
@@ -255,7 +258,6 @@ export default function PantryItemsScreen() {
     setRestockQuantity('1');
     setExpiresAt('');
     setStorageLocation('');
-    setShowBatchDetails(false);
     setEditingItemId(null);
     setError(null);
     setNotice(null);
@@ -482,6 +484,12 @@ export default function PantryItemsScreen() {
                         {item.category}
                       </Text>
                     ) : null}
+                    {item.currentUnitPrice !== null ? (
+                      <Text className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        Current price: {formatAmount(item.currentUnitPrice)} per{' '}
+                        {item.baseUnit}
+                      </Text>
+                    ) : null}
                   </View>
                   <View className="rounded-xl bg-brand-50 px-3 py-2 dark:bg-brand-900/50">
                     <Text className="text-right font-bold tabular-nums text-brand-700 dark:text-brand-100">
@@ -596,33 +604,17 @@ export default function PantryItemsScreen() {
                       placeholder="1"
                       keyboardType="decimal-pad"
                     />
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: showBatchDetails }}
-                      onPress={() => setShowBatchDetails((current) => !current)}
-                      className="mt-4 self-start py-2"
-                    >
-                      <Text className="font-medium text-brand-700 dark:text-brand-200">
-                        {showBatchDetails
-                          ? 'Hide batch details'
-                          : 'Add expiry date or location (optional)'}
-                      </Text>
-                    </Pressable>
-                    {showBatchDetails ? (
-                      <View>
-                        <DatePickerField
-                          label="Expiration date (optional)"
-                          value={expiresAt}
-                          onChange={setExpiresAt}
-                        />
-                        <Field
-                          label="Storage location (optional)"
-                          value={storageLocation}
-                          onChangeText={setStorageLocation}
-                          placeholder="e.g. Pantry shelf"
-                        />
-                      </View>
-                    ) : null}
+                    <DatePickerField
+                      label="Expiration date (optional)"
+                      value={expiresAt}
+                      onChange={setExpiresAt}
+                    />
+                    <Field
+                      label="Storage location (optional)"
+                      value={storageLocation}
+                      onChangeText={setStorageLocation}
+                      placeholder="e.g. Pantry shelf"
+                    />
                     <Pressable
                       accessibilityRole="button"
                       disabled={saving || !restockQuantity.trim()}

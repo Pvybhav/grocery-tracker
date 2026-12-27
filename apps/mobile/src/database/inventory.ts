@@ -18,6 +18,7 @@ export interface InventoryItem {
   name: string;
   category: string | null;
   baseUnit: string;
+  currentUnitPrice: number | null;
   lowStockThreshold: number;
   totalQuantity: number;
   batches: InventoryBatch[];
@@ -81,6 +82,7 @@ interface InventoryItemQueryRow {
   name: string;
   category: string | null;
   base_unit: string;
+  current_unit_price: number | null;
   low_stock_threshold: number;
   batch_id: string | null;
   quantity: number | null;
@@ -929,6 +931,7 @@ async function readInventory(
 ): Promise<InventoryItem[]> {
   const rows = await database.getAllAsync<InventoryItemQueryRow>(
     `SELECT i.id, i.household_id, i.name, i.category, i.base_unit,
+            i.current_unit_price,
             i.low_stock_threshold,
             b.id AS batch_id, b.quantity, b.expires_at, b.storage_location,
             b.created_at AS batch_created_at
@@ -948,6 +951,7 @@ async function readInventory(
         name: row.name,
         category: row.category,
         baseUnit: row.base_unit,
+        currentUnitPrice: row.current_unit_price,
         lowStockThreshold: row.low_stock_threshold,
         totalQuantity: 0,
         batches: [],

@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { Card } from '../../src/components/Card';
+import { DatePickerField } from '../../src/components/DatePickerField';
 import {
   DropdownField,
   UNIT_OPTIONS,
@@ -26,6 +29,7 @@ import {
   setShoppingListItemChecked,
   ShoppingError,
   type ShoppingList,
+  type ShoppingListItem,
 } from '../../src/database/shopping';
 
 function Field({
@@ -74,6 +78,12 @@ export default function ShoppingScreen() {
   const [baseUnit, setBaseUnit] = useState('pcs');
   const [unitPrice, setUnitPrice] = useState('');
   const [showCreateList, setShowCreateList] = useState(false);
+  const [purchaseItem, setPurchaseItem] = useState<ShoppingListItem | null>(
+    null,
+  );
+  const [purchaseUnitPrice, setPurchaseUnitPrice] = useState('');
+  const [purchaseExpiry, setPurchaseExpiry] = useState('');
+  const [updateCurrentPrice, setUpdateCurrentPrice] = useState(false);
   const [movingItem, setMovingItem] = useState<{
     id: string;
     name: string;
@@ -84,6 +94,10 @@ export default function ShoppingScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasValidUnitPrice =
+    unitPrice.trim().length > 0 &&
+    Number.isFinite(Number(unitPrice)) &&
+    Number(unitPrice) >= 0;
   const selectedList = useMemo(
     () => lists.find((list) => list.id === selectedListId) ?? lists[0],
     [lists, selectedListId],
@@ -165,12 +179,16 @@ export default function ShoppingScreen() {
 
   const addItem = () => {
     if (!selectedList) return;
+    if (!hasValidUnitPrice) {
+      setError('Enter a unit price of zero or greater.');
+      return;
+    }
     void runAction(async () => {
       await addShoppingListItem(
         selectedList.id,
         itemName,
         Number(quantity),
-        unitPrice.trim() ? Number(unitPrice) : undefined,
+        Number(unitPrice),
         baseUnit,
       );
       setItemName('');
@@ -180,12 +198,43 @@ export default function ShoppingScreen() {
     });
   };
 
+  const beginPurchase = (item: ShoppingListItem) => {
+    setPurchaseItem(item);
+    setPurchaseUnitPrice(String(item.unitPrice ?? item.currentUnitPrice ?? ''));
+    setPurchaseExpiry('');
+    setUpdateCurrentPrice(false);
+    setError(null);
+  };
+
+  const completePurchase = () => {
+    if (!household || !purchaseItem) return;
+    const price = Number(purchaseUnitPrice);
+    if (
+      purchaseUnitPrice.trim().length === 0 ||
+      !Number.isFinite(price) ||
+      price < 0
+    ) {
+      setError(
+        'Enter a unit price of zero or greater to record this purchase.',
+      );
+      return;
+    }
+    void runAction(async () => {
+      await setShoppingListItemChecked(household.id, purchaseItem.id, true, {
+        unitPrice: price,
+        updateCurrentPrice,
+        expiresAt: purchaseExpiry,
+      });
+      setPurchaseItem(null);
+    });
+  };
+
   return (
     <Screen>
       <SectionHeading
         eyebrow="PLAN AHEAD"
         title="Shopping"
-        subtitle="Check off purchases to add their quantities to Pantry stock. Add a unit price to track spending."
+        subtitle="Add items with a unit price. When you mark one purchased, its quantity is added to Pantry stock."
       />
 
       {!loading && lists.length > 0 ? (
@@ -303,18 +352,23 @@ export default function ShoppingScreen() {
                   </View>
                 </View>
                 <Field
-                  label="Unit price (optional)"
+                  label="Unit price (required)"
                   value={unitPrice}
                   onChangeText={setUnitPrice}
                   placeholder="0.00"
                   keyboardType="decimal-pad"
                 />
+                <Text className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Enter the price per unit. You can enter 0 for a free item.
+                </Text>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={saving || !itemName.trim()}
+                  disabled={saving || !itemName.trim() || !hasValidUnitPrice}
                   onPress={addItem}
                   className={`mt-4 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
-                    saving || !itemName.trim() ? 'opacity-50' : ''
+                    saving || !itemName.trim() || !hasValidUnitPrice
+                      ? 'opacity-50'
+                      : ''
                   }`}
                 >
                   <Text className="font-semibold text-white">Add to list</Text>
@@ -376,13 +430,17 @@ export default function ShoppingScreen() {
                           disabled={saving}
                           onPress={() => {
                             if (!household) return;
-                            void runAction(() =>
-                              setShoppingListItemChecked(
-                                household.id,
-                                item.id,
-                                !item.checked,
-                              ),
-                            );
+                            if (item.checked) {
+                              void runAction(() =>
+                                setShoppingListItemChecked(
+                                  household.id,
+                                  item.id,
+                                  false,
+                                ),
+                              );
+                            } else {
+                              beginPurchase(item);
+                            }
                           }}
                           className={`h-7 w-7 items-center justify-center rounded-lg border ${
                             item.checked
@@ -541,6 +599,115 @@ export default function ShoppingScreen() {
             </ScrollView>
           </View>
         </View>
+      </Modal>
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setPurchaseItem(null)}
+        transparent
+        visible={purchaseItem !== null}
+      >
+        <KeyboardAvoidingView
+          behavior="padding"
+          className="flex-1 justify-end bg-black/40"
+        >
+          <Pressable
+            accessibilityLabel="Close purchase details"
+            className="flex-1"
+            onPress={() => setPurchaseItem(null)}
+          />
+          <View className="max-h-[85%] rounded-t-3xl bg-white px-5 pb-8 pt-5 dark:bg-slate-900">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator
+            >
+              <Text className="text-lg font-semibold text-slate-900 dark:text-white">
+                Mark {purchaseItem?.name} as purchased
+              </Text>
+              <Text className="mt-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
+                Enter the final unit price and optionally add this batch&apos;s
+                expiration date.
+              </Text>
+              <Field
+                label="Unit price (required)"
+                value={purchaseUnitPrice}
+                onChangeText={setPurchaseUnitPrice}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+              />
+              <DatePickerField
+                label="Expiration date (optional)"
+                value={purchaseExpiry}
+                onChange={setPurchaseExpiry}
+              />
+              <View className="mt-5 flex-row items-center justify-between gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+                <View className="flex-1">
+                  <Text className="text-sm font-medium text-slate-900 dark:text-white">
+                    Update saved pantry price?
+                  </Text>
+                  <Text className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                    {purchaseItem?.currentUnitPrice !== null &&
+                    purchaseItem?.currentUnitPrice !== undefined
+                      ? `Saved price: ${formatAmount(purchaseItem.currentUnitPrice)} per unit`
+                      : 'No current price is saved for this pantry item.'}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-2">
+                  <Text className="text-xs text-slate-500 dark:text-slate-400">
+                    No
+                  </Text>
+                  <Switch
+                    accessibilityLabel="Update saved pantry price"
+                    onValueChange={setUpdateCurrentPrice}
+                    value={updateCurrentPrice}
+                  />
+                  <Text className="text-xs text-slate-500 dark:text-slate-400">
+                    Yes
+                  </Text>
+                </View>
+              </View>
+              {error ? (
+                <Text
+                  accessibilityRole="alert"
+                  className="mt-4 text-sm text-red-600"
+                >
+                  {error}
+                </Text>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                disabled={
+                  saving ||
+                  !purchaseUnitPrice.trim() ||
+                  !Number.isFinite(Number(purchaseUnitPrice)) ||
+                  Number(purchaseUnitPrice) < 0
+                }
+                onPress={completePurchase}
+                className={`mt-5 items-center rounded-2xl bg-brand-600 px-5 py-4 ${
+                  saving ||
+                  !purchaseUnitPrice.trim() ||
+                  !Number.isFinite(Number(purchaseUnitPrice)) ||
+                  Number(purchaseUnitPrice) < 0
+                    ? 'opacity-50'
+                    : ''
+                }`}
+              >
+                <Text className="font-semibold text-white">
+                  {saving ? 'Saving…' : 'Mark as purchased'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={() => setPurchaseItem(null)}
+                className="mt-3 items-center rounded-2xl border border-slate-300 px-5 py-4 dark:border-slate-700"
+              >
+                <Text className="font-semibold text-slate-700 dark:text-slate-200">
+                  Cancel
+                </Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </Screen>
   );

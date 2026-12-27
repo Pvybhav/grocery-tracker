@@ -74,6 +74,7 @@ export const syncPayloadSchemas = {
     category: z.string().max(60).nullable(),
     base_unit: z.string().trim().min(1).max(32),
     low_stock_threshold: z.number().finite().min(0),
+    current_unit_price: z.number().finite().min(0).nullable().optional(),
     created_at: syncTimestampSchema,
     updated_at: syncTimestampSchema,
   }),

@@ -2,5 +2,20 @@
   "plugins": [
     "expo-web-browser",
     "expo-secure-store"
-  ]
+  ],
+  "extra": {
+    "eas": {
+      "projectId": "4095b9d6-508f-4ad0-8cea-7f497d7d82c5"
+    }
+  },
+  "expo": {
+    "android": {
+      "package": "com.pvybhav.smartgrocerypantrymanager"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "4095b9d6-508f-4ad0-8cea-7f497d7d82c5"
+      }
+    }
+  }
 }

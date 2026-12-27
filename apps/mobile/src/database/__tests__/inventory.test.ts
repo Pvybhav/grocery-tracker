@@ -243,7 +243,7 @@ test('restock undo requires its remaining quantity and reopens its purchase item
     const shopping = createShoppingRepository(database.adapter, makeId);
     await inventory.provisionLocalHousehold(user, household);
     const listId = await shopping.createShoppingList(household.id, 'Weekly');
-    await shopping.addShoppingListItem(listId, 'Milk', 2, undefined, 'cartons');
+    await shopping.addShoppingListItem(listId, 'Milk', 2, 0, 'cartons');
     const list = (await shopping.listShoppingLists(household.id))[0];
     const shoppingItem = list?.items[0];
     assert.ok(shoppingItem);
@@ -383,13 +383,7 @@ test('deleting a pantry item clears its stock and preserves shopping names', asy
     assert.ok(item);
 
     const listId = await shopping.createShoppingList(household.id, 'Weekly');
-    await shopping.addShoppingListItem(
-      listId,
-      item.name,
-      1,
-      undefined,
-      'cartons',
-    );
+    await shopping.addShoppingListItem(listId, item.name, 1, 0, 'cartons');
     await inventory.deleteInventoryItem(household.id, item.id);
 
     assert.deepEqual(await inventory.listInventory(household.id), []);

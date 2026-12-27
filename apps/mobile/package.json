@@ -5,6 +5,7 @@
   "main": "expo-router/entry",
   "scripts": {
     "prestart": "npm run build --workspace=@grocery/shared",
+    "postinstall": "npm run build --workspace=@grocery/shared",
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/database/__tests__/*.test.ts src/notifications/__tests__/*.test.ts",
