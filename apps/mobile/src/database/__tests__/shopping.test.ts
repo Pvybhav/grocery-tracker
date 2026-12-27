@@ -118,8 +118,14 @@ test('shopping lists track checked purchases, expenses, and household insights',
         change.entityType === 'shopping_list_item' &&
         change.entityId === item.id,
     );
+    const syncedPurchaseTransaction = pendingChanges.find(
+      (change) =>
+        change.entityType === 'stock_transaction' &&
+        change.payload.purchase_unit_price === 3.25,
+    );
     assert.equal(syncedShoppingItem?.payload.base_unit, 'kg');
     assert.equal(syncedShoppingItem?.payload.stock_added, 1);
+    assert.equal(syncedPurchaseTransaction?.payload.purchase_unit_price, 3.25);
     const [updatedPantryItem] = await inventory.listInventory(household.id);
     const syncedGroceryItem = pendingChanges.find(
       (change) =>
@@ -136,6 +142,11 @@ test('shopping lists track checked purchases, expenses, and household insights',
     );
 
     await shopping.setShoppingListItemChecked(household.id, item.id, false);
+    assert.equal(
+      (await getDashboardInsightsWithDatabase(database.adapter, household.id))
+        .currentMonthSpend,
+      6.5,
+    );
     await shopping.setShoppingListItemChecked(household.id, item.id, true);
     assert.equal(
       (await inventory.listInventory(household.id))[0]?.totalQuantity,
@@ -153,7 +164,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
     assert.equal(insights.inventoryItemCount, 1);
     assert.equal(insights.lowStockItems[0]?.name, 'Oats');
     assert.equal(insights.expiringSoonItems[0]?.name, 'Oats');
-    assert.equal(insights.currentMonthSpend, 6.5);
+    assert.equal(insights.currentMonthSpend, 13);
     assert.equal(insights.frequentlyPurchasedItem?.name, 'Oats');
 
     const [pantryItem] = await inventory.listInventory(household.id);
@@ -165,7 +176,7 @@ test('shopping lists track checked purchases, expenses, and household insights',
     assert.equal(
       (await getDashboardInsightsWithDatabase(database.adapter, household.id))
         .currentMonthSpend,
-      6.5,
+      13,
     );
 
     const report = await getExpenseReportWithDatabase(
@@ -174,10 +185,10 @@ test('shopping lists track checked purchases, expenses, and household insights',
       '2000-01-01T00:00:00.000Z',
       '9999-01-01T00:00:00.000Z',
     );
-    assert.equal(report.total, 6.5);
+    assert.equal(report.total, 13);
     assert.deepEqual(
       report.byCategory.map(({ category, amount }) => [category, amount]),
-      [['Grains', 6.5]],
+      [['Grains', 13]],
     );
 
     await shopping.archiveShoppingList(household.id, listId);
@@ -200,7 +211,7 @@ test('checking an item again after unchecking adds its quantity to pantry stock'
       household.id,
       'Weekly groceries',
     );
-    await shopping.addShoppingListItem(listId, 'Lemons', 4, 0, 'pcs');
+    await shopping.addShoppingListItem(listId, 'Lemons', 4, 1.5, 'pcs');
     const shoppingItem = (await shopping.listShoppingLists(household.id))[0]
       ?.items[0];
     assert.ok(shoppingItem);
@@ -237,10 +248,32 @@ test('checking an item again after unchecking adds its quantity to pantry stock'
       household.id,
     );
     assert.ok(latestPurchase);
+    assert.equal(
+      (
+        await getExpenseReportWithDatabase(
+          database.adapter,
+          household.id,
+          '2000-01-01T00:00:00.000Z',
+          '9999-01-01T00:00:00.000Z',
+        )
+      ).total,
+      12,
+    );
     await inventory.undoStockTransaction(household.id, latestPurchase.id);
     assert.equal(
       (await inventory.listInventory(household.id))[0]?.totalQuantity,
       4,
+    );
+    assert.equal(
+      (
+        await getExpenseReportWithDatabase(
+          database.adapter,
+          household.id,
+          '2000-01-01T00:00:00.000Z',
+          '9999-01-01T00:00:00.000Z',
+        )
+      ).total,
+      6,
     );
     const reopenedItem = (await shopping.listShoppingLists(household.id))[0]
       ?.items[0];

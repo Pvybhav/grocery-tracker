@@ -347,14 +347,16 @@ async function setShoppingListItemCheckedWithDatabase(
       );
       await database.runAsync(
         `INSERT INTO stock_transactions
-          (id, household_id, grocery_item_id, batch_id, change_amount, reason, created_at)
-         VALUES (?, ?, ?, ?, ?, 'restock', ?)`,
+          (id, household_id, grocery_item_id, batch_id, change_amount,
+           reason, created_at, purchase_unit_price)
+         VALUES (?, ?, ?, ?, ?, 'restock', ?, ?)`,
         makeId(),
         householdId,
         groceryItemId,
         batchId,
         item.quantity,
         now,
+        purchasePrice,
       );
       const result = await database.runAsync(
         `UPDATE shopping_list_items

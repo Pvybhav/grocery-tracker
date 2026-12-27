@@ -212,25 +212,49 @@ async function applyRemoteChange(
         requiredString(payload, 'created_at'),
       );
       break;
-    case 'stock_transaction':
+    case 'stock_transaction': {
+      const groceryItemId = requiredString(payload, 'grocery_item_id');
+      const createdAt = requiredString(payload, 'created_at');
+      const purchaseUnitPrice =
+        payload.purchase_unit_price === undefined
+          ? ((
+              await database.getFirstAsync<{ unit_price: number }>(
+                `SELECT i.unit_price
+                 FROM shopping_list_items i
+                 WHERE i.grocery_item_id = ? AND i.checked = 1
+                   AND i.stock_added = 1 AND i.checked_at = ?
+                   AND i.unit_price IS NOT NULL
+                 LIMIT 1`,
+                groceryItemId,
+                createdAt,
+              )
+            )?.unit_price ?? null)
+          : nullableNumber(payload, 'purchase_unit_price');
       await database.runAsync(
         `INSERT INTO stock_transactions
-          (id, household_id, grocery_item_id, batch_id, change_amount, reason, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+          (id, household_id, grocery_item_id, batch_id, change_amount,
+           reason, created_at, purchase_unit_price)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            grocery_item_id = excluded.grocery_item_id,
            batch_id = excluded.batch_id,
            change_amount = excluded.change_amount,
-           reason = excluded.reason`,
+           reason = excluded.reason,
+           purchase_unit_price = COALESCE(
+             excluded.purchase_unit_price,
+             stock_transactions.purchase_unit_price
+           )`,
         change.entityId,
         householdId,
-        requiredString(payload, 'grocery_item_id'),
+        groceryItemId,
         nullableString(payload, 'batch_id'),
         requiredNumber(payload, 'change_amount'),
         requiredString(payload, 'reason'),
-        requiredString(payload, 'created_at'),
+        createdAt,
+        purchaseUnitPrice,
       );
       break;
+    }
     case 'shopping_list':
       await database.runAsync(
         `INSERT INTO shopping_lists
@@ -260,6 +284,11 @@ async function applyRemoteChange(
           'Sync payload field stock_added is invalid',
         );
       }
+      const groceryItemId = nullableString(payload, 'grocery_item_id');
+      const checked = requiredNumber(payload, 'checked');
+      const unitPrice = nullableNumber(payload, 'unit_price');
+      const checkedAt = nullableString(payload, 'checked_at');
+      const createdAt = requiredString(payload, 'created_at');
       await database.runAsync(
         `INSERT INTO shopping_list_items
           (id, shopping_list_id, grocery_item_id, name, quantity, base_unit,
@@ -277,16 +306,35 @@ async function applyRemoteChange(
            checked_at = excluded.checked_at`,
         change.entityId,
         requiredString(payload, 'shopping_list_id'),
-        nullableString(payload, 'grocery_item_id'),
+        groceryItemId,
         requiredString(payload, 'name'),
         requiredNumber(payload, 'quantity'),
         baseUnit,
-        requiredNumber(payload, 'checked'),
+        checked,
         stockAddedValue,
-        nullableNumber(payload, 'unit_price'),
-        nullableString(payload, 'checked_at'),
-        requiredString(payload, 'created_at'),
+        unitPrice,
+        checkedAt,
+        createdAt,
       );
+      if (
+        checked === 1 &&
+        stockAddedValue === 1 &&
+        groceryItemId &&
+        unitPrice !== null &&
+        checkedAt
+      ) {
+        await database.runAsync(
+          `UPDATE stock_transactions
+           SET purchase_unit_price = ?
+           WHERE household_id = ? AND grocery_item_id = ?
+             AND reason = 'restock' AND created_at = ?
+             AND purchase_unit_price IS NULL`,
+          unitPrice,
+          householdId,
+          groceryItemId,
+          checkedAt,
+        );
+      }
       break;
     }
     case 'reminder_setting':

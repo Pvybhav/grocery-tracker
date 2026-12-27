@@ -95,6 +95,7 @@ export const syncPayloadSchemas = {
     change_amount: z.number().finite(),
     reason: z.enum(['restock', 'consumed']),
     created_at: syncTimestampSchema,
+    purchase_unit_price: z.number().finite().min(0).nullable().optional(),
   }),
   shopping_list: z.object({
     id: syncEntityIdSchema,

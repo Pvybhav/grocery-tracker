@@ -549,6 +549,50 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 10,
+    sql: `
+      ALTER TABLE stock_transactions
+        ADD COLUMN purchase_unit_price REAL
+        CHECK (purchase_unit_price IS NULL OR purchase_unit_price >= 0);
+
+      UPDATE stock_transactions
+      SET purchase_unit_price = (
+        SELECT i.unit_price
+        FROM shopping_list_items i
+        WHERE i.grocery_item_id = stock_transactions.grocery_item_id
+          AND i.checked = 1 AND i.stock_added = 1
+          AND i.checked_at = stock_transactions.created_at
+          AND i.unit_price IS NOT NULL
+        LIMIT 1
+      )
+      WHERE EXISTS (
+        SELECT 1
+        FROM shopping_list_items i
+        WHERE i.grocery_item_id = stock_transactions.grocery_item_id
+          AND i.checked = 1 AND i.stock_added = 1
+          AND i.checked_at = stock_transactions.created_at
+          AND i.unit_price IS NOT NULL
+      );
+
+      DROP TRIGGER outbox_stock_transactions_insert;
+      CREATE TRIGGER outbox_stock_transactions_insert AFTER INSERT ON stock_transactions
+      WHEN COALESCE((SELECT suppress_outbox FROM sync_runtime WHERE id = 1), 0) = 0
+      BEGIN
+        INSERT INTO outbox (id, entity_type, entity_id, operation, payload, created_at, base_revision)
+        VALUES (
+          lower(hex(randomblob(16))), 'stock_transaction', NEW.id, 'upsert',
+          json_object('id', NEW.id, 'household_id', NEW.household_id,
+            'grocery_item_id', NEW.grocery_item_id, 'batch_id', NEW.batch_id,
+            'change_amount', NEW.change_amount, 'reason', NEW.reason,
+            'created_at', NEW.created_at,
+            'purchase_unit_price', NEW.purchase_unit_price),
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          COALESCE((SELECT revision FROM sync_entity_revisions WHERE entity_type = 'stock_transaction' AND entity_id = NEW.id), 0)
+        );
+      END;
+    `,
+  },
 ];
 
 export const latestSchemaVersion = migrations.at(-1)?.version ?? 0;

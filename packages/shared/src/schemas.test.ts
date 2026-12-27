@@ -149,4 +149,40 @@ test('sync payloads are bounded and validate entity-specific data', () => {
     }).success,
     true,
   );
+  const purchaseTransactionPayload = {
+    id: 'stock-transaction-1',
+    household_id: '0123456789abcdef01234567',
+    grocery_item_id: 'grocery-item-1',
+    batch_id: 'inventory-batch-1',
+    change_amount: 2,
+    reason: 'restock',
+    created_at: '2026-01-01T00:00:00.000Z',
+    purchase_unit_price: 3.25,
+  };
+  const stockTransactionChange = {
+    ...validChange,
+    entityType: 'stock_transaction',
+    entityId: purchaseTransactionPayload.id,
+    payload: purchaseTransactionPayload,
+  };
+  assert.equal(
+    syncRequestSchema.safeParse({
+      deviceId: '00000000-0000-4000-8000-000000000001',
+      changes: [stockTransactionChange],
+    }).success,
+    true,
+  );
+  const legacyStockTransactionPayload: Record<string, unknown> = {
+    ...purchaseTransactionPayload,
+  };
+  delete legacyStockTransactionPayload.purchase_unit_price;
+  assert.equal(
+    syncRequestSchema.safeParse({
+      deviceId: '00000000-0000-4000-8000-000000000001',
+      changes: [
+        { ...stockTransactionChange, payload: legacyStockTransactionPayload },
+      ],
+    }).success,
+    true,
+  );
 });

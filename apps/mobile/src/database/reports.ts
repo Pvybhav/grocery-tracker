@@ -113,22 +113,22 @@ export async function getDashboardInsightsWithDatabase(
       soon.toISOString(),
     ),
     database.getFirstAsync<SpendRow>(
-      `SELECT COALESCE(SUM(i.quantity * i.unit_price), 0) AS total
-       FROM shopping_list_items i
-       JOIN shopping_lists l ON l.id = i.shopping_list_id
-       WHERE l.household_id = ? AND i.checked = 1
-         AND i.checked_at >= ? AND i.checked_at < ?
-         AND i.unit_price IS NOT NULL`,
+      `SELECT COALESCE(SUM(t.change_amount * t.purchase_unit_price), 0) AS total
+       FROM stock_transactions t
+       WHERE t.household_id = ? AND t.reason = 'restock'
+         AND t.change_amount > 0 AND t.purchase_unit_price IS NOT NULL
+         AND t.created_at >= ? AND t.created_at < ?`,
       householdId,
       start,
       next,
     ),
     database.getFirstAsync<{ name: string; quantity: number }>(
-      `SELECT i.name, SUM(i.quantity) AS quantity
-       FROM shopping_list_items i
-       JOIN shopping_lists l ON l.id = i.shopping_list_id
-       WHERE l.household_id = ? AND i.checked = 1
-         AND i.checked_at >= ? AND i.checked_at < ?
+      `SELECT i.name, SUM(t.change_amount) AS quantity
+       FROM stock_transactions t
+       JOIN grocery_items i ON i.id = t.grocery_item_id
+       WHERE t.household_id = ? AND t.reason = 'restock'
+         AND t.change_amount > 0 AND t.purchase_unit_price IS NOT NULL
+         AND t.created_at >= ? AND t.created_at < ?
        GROUP BY i.name COLLATE NOCASE
        ORDER BY quantity DESC, i.name COLLATE NOCASE
        LIMIT 1`,
@@ -170,25 +170,23 @@ export async function getExpenseReportWithDatabase(
   assertDateRange(from, toExclusive);
   const [total, categories, months] = await Promise.all([
     database.getFirstAsync<SpendRow>(
-      `SELECT COALESCE(SUM(i.quantity * i.unit_price), 0) AS total
-       FROM shopping_list_items i
-       JOIN shopping_lists l ON l.id = i.shopping_list_id
-       WHERE l.household_id = ? AND i.checked = 1
-         AND i.checked_at >= ? AND i.checked_at < ?
-         AND i.unit_price IS NOT NULL`,
+      `SELECT COALESCE(SUM(t.change_amount * t.purchase_unit_price), 0) AS total
+       FROM stock_transactions t
+       WHERE t.household_id = ? AND t.reason = 'restock'
+         AND t.change_amount > 0 AND t.purchase_unit_price IS NOT NULL
+         AND t.created_at >= ? AND t.created_at < ?`,
       householdId,
       from,
       toExclusive,
     ),
     database.getAllAsync<{ category: string; amount: number }>(
       `SELECT COALESCE(g.category, 'Uncategorized') AS category,
-              SUM(i.quantity * i.unit_price) AS amount
-       FROM shopping_list_items i
-       JOIN shopping_lists l ON l.id = i.shopping_list_id
-       LEFT JOIN grocery_items g ON g.id = i.grocery_item_id
-       WHERE l.household_id = ? AND i.checked = 1
-         AND i.checked_at >= ? AND i.checked_at < ?
-         AND i.unit_price IS NOT NULL
+              SUM(t.change_amount * t.purchase_unit_price) AS amount
+       FROM stock_transactions t
+       JOIN grocery_items g ON g.id = t.grocery_item_id
+       WHERE t.household_id = ? AND t.reason = 'restock'
+         AND t.change_amount > 0 AND t.purchase_unit_price IS NOT NULL
+         AND t.created_at >= ? AND t.created_at < ?
        GROUP BY COALESCE(g.category, 'Uncategorized')
        ORDER BY amount DESC, category COLLATE NOCASE`,
       householdId,
@@ -196,14 +194,13 @@ export async function getExpenseReportWithDatabase(
       toExclusive,
     ),
     database.getAllAsync<{ month: string; amount: number }>(
-      `SELECT substr(i.checked_at, 1, 7) AS month,
-              SUM(i.quantity * i.unit_price) AS amount
-       FROM shopping_list_items i
-       JOIN shopping_lists l ON l.id = i.shopping_list_id
-       WHERE l.household_id = ? AND i.checked = 1
-         AND i.checked_at >= ? AND i.checked_at < ?
-         AND i.unit_price IS NOT NULL
-       GROUP BY substr(i.checked_at, 1, 7)
+      `SELECT substr(t.created_at, 1, 7) AS month,
+              SUM(t.change_amount * t.purchase_unit_price) AS amount
+       FROM stock_transactions t
+       WHERE t.household_id = ? AND t.reason = 'restock'
+         AND t.change_amount > 0 AND t.purchase_unit_price IS NOT NULL
+         AND t.created_at >= ? AND t.created_at < ?
+       GROUP BY substr(t.created_at, 1, 7)
        ORDER BY month`,
       householdId,
       from,
